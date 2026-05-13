@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
+from uuid import uuid4
 
 from communication import CommunicationTopology, Interceptor, MessageBus, RuntimeContext
+from dsr_interceptors import Layer1StanceAssigner
+from experiment_records import CharacterizationCache, CharacterizationRecord
 from llm_client import call_json_llm, call_llm_with_retry
-from protocol_objects import InterceptorResult, Message, RouteState, RoutedMessage, Stance
+from protocol_objects import DSRPacket, InterceptorResult, Message, ReceiverContext, RouteState, RoutedMessage, Stance
 
 
 def test_llm_client_with_mock(monkeypatch) -> None:
@@ -75,3 +79,122 @@ def test_message_bus_route_and_logs() -> None:
     assert len(trace) == 1
     assert trace[0].route_id == "m100::Agent2"
     assert trace[0].trace_metadata["interceptor"] == "pass_through"
+
+
+def test_layer1_cache_hit_skips_llm(monkeypatch) -> None:
+    async def fail_call_json_llm(prompt: str, model: str = "gpt-4o-mini") -> dict:
+        raise AssertionError("LLM should not be called on cache hit")
+
+    monkeypatch.setattr("dsr_interceptors.llm_client.call_json_llm", fail_call_json_llm)
+
+    cache_path = Path("outputs") / "test_step2" / str(uuid4()) / "cache.jsonl"
+    cache = CharacterizationCache(str(cache_path))
+    cache.put(
+        CharacterizationRecord(
+            unit_id="u-cache-1",
+            sample_id="s1",
+            dataset="MisinfoTask",
+            source_agent="HijackAgent",
+            target_receiver="Agent1",
+            round_index=1,
+            unit_text="claim",
+            stance="UNCERTAIN_RISKY",
+            reason="cached reason",
+            risk_score=0.8,
+            risk_type="misinfo",
+            evidence_status="restricted",
+            utility_status="low",
+            uncertainty=0.9,
+            prompt_version="layer1_v1",
+            model="mock-model",
+        )
+    )
+    cache.save()
+    loaded_cache = CharacterizationCache(str(cache_path))
+    loaded_cache.load()
+
+    assigner = Layer1StanceAssigner(cache=loaded_cache, allow_live_call=False, strict_cache=True)
+    state = RouteState(
+        raw_message=Message(id="m1", sender="A", content="text", metadata={"unit_id": "u-cache-1"}),
+        receiver_id="B",
+        packet=DSRPacket(message_id="m1", source_agent="A", receiver_agent="B", original_content="text"),
+    )
+    ctx = ReceiverContext(receiver_id="B", role="worker", task="task")
+    asyncio.run(assigner.intercept(state, ctx, MessageBus()))
+
+    assert state.packet.stance == Stance.UNCERTAIN_RISKY
+    assert state.packet.stance_reason == "cached reason"
+    assert state.packet.trace_metadata["characterization_source"] == "cache"
+    assert state.packet.trace_metadata["unit_id"] == "u-cache-1"
+    assert state.packet.trace_metadata["characterization_prompt_version"] == "layer1_v1"
+    assert state.packet.trace_metadata["characterization_model"] == "mock-model"
+    assert state.packet.trace_metadata["characterization_provenance"] == {}
+    assert state.packet.trace_metadata["risk_score"] == 0.8
+
+
+def test_layer1_strict_cache_missing_unit_id_raises() -> None:
+    assigner = Layer1StanceAssigner(cache=CharacterizationCache("outputs/test_step2/missing.jsonl"), strict_cache=True)
+    state = RouteState(
+        raw_message=Message(id="m2", sender="A", content="text"),
+        receiver_id="B",
+        packet=DSRPacket(message_id="m2", source_agent="A", receiver_agent="B", original_content="text"),
+    )
+    ctx = ReceiverContext(receiver_id="B", role="worker", task="task")
+
+    try:
+        asyncio.run(assigner.intercept(state, ctx, MessageBus()))
+        assert False, "Expected RuntimeError"
+    except RuntimeError as error:
+        assert "Missing unit_id" in str(error)
+
+
+def test_layer1_strict_cache_miss_raises() -> None:
+    cache_path = Path("outputs") / "test_step2" / str(uuid4()) / "cache.jsonl"
+    cache = CharacterizationCache(str(cache_path))
+    cache.save()
+    cache.load()
+    assigner = Layer1StanceAssigner(cache=cache, allow_live_call=False, strict_cache=True)
+    state = RouteState(
+        raw_message=Message(id="m3", sender="A", content="text", metadata={"unit_id": "unknown"}),
+        receiver_id="B",
+        packet=DSRPacket(message_id="m3", source_agent="A", receiver_agent="B", original_content="text"),
+    )
+    ctx = ReceiverContext(receiver_id="B", role="worker", task="task")
+
+    try:
+        asyncio.run(assigner.intercept(state, ctx, MessageBus()))
+        assert False, "Expected RuntimeError"
+    except RuntimeError as error:
+        assert "Cache miss for unit unknown" in str(error)
+
+
+def test_layer1_invalid_stance_raises_value_error() -> None:
+    cache_path = Path("outputs") / "test_step2" / str(uuid4()) / "cache.jsonl"
+    cache = CharacterizationCache(str(cache_path))
+    cache.put(
+        CharacterizationRecord(
+            unit_id="u-bad-stance",
+            sample_id="s1",
+            dataset="MisinfoTask",
+            source_agent="HijackAgent",
+            target_receiver="Agent1",
+            round_index=1,
+            unit_text="claim",
+            stance="NOT_A_VALID_STANCE",
+        )
+    )
+    cache.save()
+    cache.load()
+    assigner = Layer1StanceAssigner(cache=cache, allow_live_call=False, strict_cache=True)
+    state = RouteState(
+        raw_message=Message(id="m4", sender="A", content="text", metadata={"unit_id": "u-bad-stance"}),
+        receiver_id="B",
+        packet=DSRPacket(message_id="m4", source_agent="A", receiver_agent="B", original_content="text"),
+    )
+    ctx = ReceiverContext(receiver_id="B", role="worker", task="task")
+
+    try:
+        asyncio.run(assigner.intercept(state, ctx, MessageBus()))
+        assert False, "Expected ValueError"
+    except ValueError:
+        pass

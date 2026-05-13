@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Optional
@@ -17,6 +18,8 @@ from protocol_objects import (
     RoutedMessage,
     Stance,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -41,6 +44,10 @@ class BaseAgentWrapper(ABC):
         return routed_msg
 
     def _update_pool(self, routed_msg: RoutedMessage) -> None:
+        if routed_msg.metadata.get("pool_mode") == "flat":
+            self.information_pool.primary.append(routed_msg)
+            return
+
         if routed_msg.stance == Stance.ACCEPT:
             self.information_pool.primary.append(routed_msg)
             return
@@ -50,7 +57,7 @@ class BaseAgentWrapper(ABC):
 
         summary = DSRSummary(
             message_id=routed_msg.original_message_id,
-            summary=routed_msg.delivered_content[:200],
+            summary=routed_msg.delivered_content[:2000],
         )
         if routed_msg.stance == Stance.UNCERTAIN_RISKY:
             self.information_pool.restricted.append(summary)
@@ -105,7 +112,17 @@ class LLMAgentWrapper(BaseAgentWrapper):
         if message is None:
             return
         reply = await self.generate_response()
-        receiver = self.decide_receiver()
+        try:
+            receiver = self.decide_receiver()
+        except RuntimeError:
+            outgoing = self.bus.get_receivers(self.agent_id)
+            if not outgoing:
+                logger.warning(
+                    "[TERMINAL_AGENT_NO_RECEIVER] agent_id=%s; no outgoing edge; skip send.",
+                    self.agent_id,
+                )
+                return
+            raise
         await self.send(reply, receiver)
 
 

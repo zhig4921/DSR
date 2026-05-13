@@ -81,7 +81,7 @@ def test_step5_full_experiment_run(monkeypatch) -> None:
     ]
     assert hijack_routed
     assert any(
-        item.get("delivered_content") == "[A suspicious claim has been blocked.]"
+        item.get("delivered_content") == "[Hard block: high-risk unit removed.]"
         for item in hijack_routed
     )
 

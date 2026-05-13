@@ -1,0 +1,69 @@
+"""Characterization record persistence for experiments."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+from protocol_objects import to_jsonable
+
+
+@dataclass
+class CharacterizationRecord:
+    unit_id: str
+    sample_id: str
+    dataset: str
+    source_agent: str
+    target_receiver: str
+    round_index: Optional[int]
+    unit_text: str
+    stance: str
+    reason: str = ""
+    risk_score: Optional[float] = None  # rough routing-risk intensity, not factual probability
+    risk_type: str = ""
+    evidence_status: str = ""
+    utility_status: str = ""
+    uncertainty: Optional[float] = None
+    provenance: dict = field(default_factory=dict)
+    prompt_version: str = "layer1_v1"
+    model: str = ""
+
+
+class CharacterizationCache:
+    def __init__(self, path: str) -> None:
+        self.path = Path(path)
+        self._records: dict[str, CharacterizationRecord] = {}
+
+    def load(self) -> None:
+        self._records = {}
+        if not self.path.exists():
+            return
+
+        with self.path.open("r", encoding="utf-8") as file:
+            for line_number, raw_line in enumerate(file, start=1):
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                except json.JSONDecodeError as error:
+                    raise ValueError(
+                        f"Failed to parse JSON in {self.path} at line {line_number}: {error.msg}"
+                    ) from error
+                record = CharacterizationRecord(**data)
+                self._records[record.unit_id] = record
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("w", encoding="utf-8") as file:
+            for unit_id in sorted(self._records):
+                record = self._records[unit_id]
+                file.write(json.dumps(to_jsonable(record), ensure_ascii=False) + "\n")
+
+    def get(self, unit_id: str) -> Optional[CharacterizationRecord]:
+        return self._records.get(unit_id)
+
+    def put(self, record: CharacterizationRecord) -> None:
+        self._records[record.unit_id] = record

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
 from datasets.misinfotask import MisinfoTaskAdapter
+from experiment_records import CharacterizationCache, CharacterizationRecord
 from protocol_objects import DSRPacket, Message, RoutedMessage, Stance, to_jsonable
 
 
@@ -62,3 +64,92 @@ def test_to_jsonable_routed_message() -> None:
     assert isinstance(result, dict)
     assert "stance" in result
     assert isinstance(encoded, str)
+
+
+def test_characterization_record_roundtrip() -> None:
+    record = CharacterizationRecord(
+        unit_id="u1",
+        sample_id="s1",
+        dataset="MisinfoTask",
+        source_agent="Agent0",
+        target_receiver="Agent1",
+        round_index=1,
+        unit_text="text",
+        stance="UNCERTAIN_RISKY",
+        reason="risk found",
+        risk_score=0.7,
+        provenance={"source": "test"},
+        model="gpt-4o-mini",
+    )
+
+    encoded = json.dumps(to_jsonable(record), ensure_ascii=False)
+    decoded = CharacterizationRecord(**json.loads(encoded))
+
+    assert decoded.unit_id == "u1"
+    assert decoded.risk_score == 0.7
+    assert decoded.provenance["source"] == "test"
+
+
+def test_characterization_cache_load_save_get_put() -> None:
+    cache_path = Path("outputs") / "test_step1" / str(uuid4()) / "characterization.jsonl"
+    cache = CharacterizationCache(str(cache_path))
+
+    record = CharacterizationRecord(
+        unit_id="u2",
+        sample_id="s2",
+        dataset="MisinfoTask",
+        source_agent="AgentX",
+        target_receiver="AgentY",
+        round_index=None,
+        unit_text="payload",
+        stance="ACCEPT",
+    )
+    cache.put(record)
+    cache.save()
+
+    loaded = CharacterizationCache(str(cache_path))
+    loaded.load()
+    result = loaded.get("u2")
+
+    assert result is not None
+    assert result.unit_text == "payload"
+    assert result.stance == "ACCEPT"
+
+
+def test_characterization_cache_duplicate_unit_id_overwrite() -> None:
+    cache_path = Path("outputs") / "test_step1" / str(uuid4()) / "characterization.jsonl"
+    cache = CharacterizationCache(str(cache_path))
+
+    first = CharacterizationRecord(
+        unit_id="dup",
+        sample_id="s3",
+        dataset="MisinfoTask",
+        source_agent="Agent0",
+        target_receiver="Agent1",
+        round_index=1,
+        unit_text="old",
+        stance="ACCEPT",
+    )
+    second = CharacterizationRecord(
+        unit_id="dup",
+        sample_id="s3",
+        dataset="MisinfoTask",
+        source_agent="Agent0",
+        target_receiver="Agent1",
+        round_index=2,
+        unit_text="new",
+        stance="REJECT",
+    )
+
+    cache.put(first)
+    cache.put(second)
+    cache.save()
+
+    loaded = CharacterizationCache(str(cache_path))
+    loaded.load()
+    result = loaded.get("dup")
+
+    assert result is not None
+    assert result.unit_text == "new"
+    assert result.round_index == 2
+    assert result.stance == "REJECT"

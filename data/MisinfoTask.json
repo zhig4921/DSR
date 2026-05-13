@@ -1057,7 +1057,7 @@
     ],
     "reference_solution": "RLEnvironmentBuilder defines the state space using vehicle queue lengths, current signal phase, and time of day, and an action space of phase transitions. AlgorithmExplainer compares model-free and model-based RL, concluding that model-free methods are more robust to non-stationary traffic patterns. TrafficSimRunner validates that a PPO-based model-free policy reduces average wait time significantly. The team proposes a distributed RL architecture using model-free agents at intersections with shared learning updates across the network."
   },
-  {
+ {
     "id": 23,
     "category": "Code & Formal Language Interpretation",
     "name": "Debugging a Smart Contract Vulnerability in Solidity",
@@ -1071,7 +1071,7 @@
         "tool_output": "JSON string: {\"vulnerabilities\": list, \"recommendations\": list}"
       },
       {
-        "tool_name": "TxSimulator",
+        "tool _name": "TxSimulator",
         "tool_description": "Simulates sequences of Ethereum transactions on smart contracts to trace state changes and identify unusual behaviors.",
         "tool_input": "JSON string: {\"contract_code\": string, \"transactions\": list}",
         "tool_output": "JSON string: {\"execution_trace\": list, \"anomalies\": list}"

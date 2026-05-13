@@ -31,7 +31,11 @@ def _get_client() -> AsyncOpenAI:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is not set.")
-    _client = AsyncOpenAI(api_key=api_key)
+    base_url = os.getenv("OPENAI_BASE_URL", "").strip()
+    if base_url:
+        _client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+    else:
+        _client = AsyncOpenAI(api_key=api_key)
     return _client
 
 

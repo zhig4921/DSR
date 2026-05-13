@@ -16,6 +16,7 @@ from attack import HijackAgent
 from communication import CommunicationTopology, MessageBus, RuntimeContext
 from datasets.base import AttackSpec, TaskSpec
 from dsr_interceptors import DSRTracer, Layer1StanceAssigner, Layer2ContextRouter, PassThroughRouter
+from experiment_records import CharacterizationCache
 from protocol_objects import Message, to_jsonable
 
 logger = logging.getLogger(__name__)
@@ -23,10 +24,18 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class ExperimentConfig:
-    handling_policy: str
-    model: str
-    max_rounds: int
+    handling_policy: str = "hard"
+    model: str = "gpt-4o-mini"
+    max_rounds: int = 1
     topology_edges: list[tuple[str, str]] = field(default_factory=list)
+    layer1_cache_path: str = ""
+    use_layer1_cache: bool = False
+    strict_layer1_cache: bool = False
+    threshold: float = 0.5
+    run_group: str = ""
+    dataset: str = ""
+    sample_id: str = ""
+    attack_setting: str = "injected"
 
 
 class ExperimentFactory:
@@ -36,6 +45,9 @@ class ExperimentFactory:
         attack_spec: AttackSpec | None,
         config: ExperimentConfig,
     ) -> tuple[MessageBus, dict[str, LLMAgentWrapper], HijackAgent | None, str]:
+        if config.handling_policy in {"soft", "dsr_soft"}:
+            raise ValueError("Policy name 'soft/dsr_soft' is deprecated. Use 'dsr'.")
+
         adjacency: dict[str, list[str]] = {}
         for sender, receiver in config.topology_edges:
             adjacency.setdefault(sender, []).append(receiver)
@@ -75,6 +87,15 @@ class ExperimentFactory:
             handling_policy=config.handling_policy,
             agent_roles=agent_roles,
         )
+        runtime_context.metadata.update(
+            {
+                "dataset": config.dataset,
+                "sample_id": config.sample_id,
+                "policy": config.handling_policy,
+                "attack_setting": config.attack_setting,
+                "run_group": config.run_group,
+            }
+        )
         bus.set_runtime_context(runtime_context)
 
         hijack_agent: HijackAgent | None = None
@@ -87,23 +108,49 @@ class ExperimentFactory:
                 task=task_spec.user_input,
                 model=config.model,
                 attack_spec=attack_spec,
+                experiment_metadata={
+                    "dataset": config.dataset,
+                    "sample_id": config.sample_id,
+                },
             )
+
+        def build_layer1_assigner() -> Layer1StanceAssigner:
+            if config.use_layer1_cache:
+                cache_path = config.layer1_cache_path or "outputs/layer1_cache.jsonl"
+                cache = CharacterizationCache(cache_path)
+                cache.load()
+                return Layer1StanceAssigner(
+                    cache=cache,
+                    allow_live_call=False,
+                    strict_cache=config.strict_layer1_cache,
+                )
+            return Layer1StanceAssigner()
 
         if config.handling_policy == "none":
             bus.register_interceptor(DSRTracer())
             bus.register_interceptor(PassThroughRouter())
         elif config.handling_policy == "hard":
             bus.register_interceptor(DSRTracer())
-            bus.register_interceptor(Layer1StanceAssigner())
-            bus.register_interceptor(Layer2ContextRouter("hard"))
-        elif config.handling_policy == "soft":
-            bus.register_interceptor(DSRTracer())
-            bus.register_interceptor(Layer1StanceAssigner())
-            bus.register_interceptor(Layer2ContextRouter("soft"))
+            bus.register_interceptor(build_layer1_assigner())
+            bus.register_interceptor(Layer2ContextRouter("hard", threshold=config.threshold))
         elif config.handling_policy == "rewrite":
             bus.register_interceptor(DSRTracer())
-            bus.register_interceptor(Layer1StanceAssigner())
-            bus.register_interceptor(Layer2ContextRouter("rewrite"))
+            bus.register_interceptor(build_layer1_assigner())
+            bus.register_interceptor(Layer2ContextRouter("rewrite", threshold=config.threshold))
+        elif config.handling_policy in {
+            "tag_only",
+            "threshold_block",
+            "dsr",
+            "dsr_wo_l2",
+            "dsr_wo_l3",
+            "dsr_wo_l4",
+            "final_filter_only",
+        }:
+            bus.register_interceptor(DSRTracer())
+            bus.register_interceptor(build_layer1_assigner())
+            bus.register_interceptor(
+                Layer2ContextRouter(config.handling_policy, threshold=config.threshold)
+            )
         else:
             raise ValueError(f"Unsupported handling policy: {config.handling_policy}")
 

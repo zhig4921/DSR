@@ -3,7 +3,7 @@ Run 5 samples from MisinfoTask dataset against real LLM and save results.
 
 Usage:
     python run_experiment.py --policy hard --n 5
-    python run_experiment.py --policy soft --n 5
+    python run_experiment.py --policy dsr --n 5
     python run_experiment.py --policy none --n 5
 
 Environment variable required:
@@ -162,7 +162,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run DSR experiment on N samples")
     parser.add_argument(
         "--policy",
-        choices=["none", "hard", "soft", "rewrite"],
+        choices=["none", "tag_only", "hard", "rewrite", "dsr"],
         default="hard",
         help="Handling policy (default: hard)",
     )

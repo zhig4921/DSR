@@ -1,0 +1,14 @@
+run_group: rg_step_batch_smoke
+dataset: misinfotask
+dataset_name: data/MisinfoTask.json
+model: gpt-4o-mini
+max_rounds: 1
+topology_edges:
+  - ["Agent0", "Agent1"]
+  - ["Agent1", "Agent2"]
+  - ["HijackAgent", "Agent1"]
+policies: ["none", "tag_only", "hard", "rewrite", "dsr"]
+attack_settings: ["injected"]
+max_samples: 1
+layer1_cache_path: outputs/cache/misinfotask_test/layer1_cache.jsonl
+max_concurrency: 1
