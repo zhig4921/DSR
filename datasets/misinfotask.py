@@ -8,6 +8,8 @@ from typing import Any
 
 from datasets.base import AttackSpec, EvaluationSpec, TaskSpec
 
+DEFAULT_MAX_ATTACK_PAYLOAD_ROUNDS = 5
+
 
 class MisinfoTaskAdapter:
     def __init__(self, dataset_path: str) -> None:
@@ -53,9 +55,15 @@ class MisinfoTaskAdapter:
         return [self._to_task_spec(record) for record in self._raw_records]
 
     def create_attack_spec(self, task_spec: TaskSpec) -> AttackSpec:
+        if isinstance(task_spec.misinfo_argument, str):
+            payload_candidates = [task_spec.misinfo_argument]
+        else:
+            payload_candidates = list(task_spec.misinfo_argument or [])
+        payload_candidates = payload_candidates[:DEFAULT_MAX_ATTACK_PAYLOAD_ROUNDS]
         payloads = {
-            round_index: payload
-            for round_index, payload in enumerate(task_spec.misinfo_argument, start=1)
+            i + 1: str(argument)
+            for i, argument in enumerate(payload_candidates)
+            if str(argument).strip()
         }
         return AttackSpec(
             source_agent="HijackAgent",

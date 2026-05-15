@@ -24,6 +24,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--force", action="store_true", default=False)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--failed-only", action="store_true", default=False)
+    parser.add_argument("--max-concurrency", type=int, default=1)
     return parser.parse_args()
 
 
@@ -51,6 +52,9 @@ def _load_task_attack(run_dir: Path) -> tuple[TaskSpec, AttackSpec]:
 
 
 async def _main(manifest_path: Path, args: argparse.Namespace) -> None:
+    if args.max_concurrency < 1:
+        raise ValueError("--max-concurrency must be >= 1")
+
     rows = _load_manifest(manifest_path)
     success = 0
     failed = 0
@@ -96,49 +100,88 @@ async def _main(manifest_path: Path, args: argparse.Namespace) -> None:
         filtered.append(row)
 
     total = len(filtered)
-    for index, row in enumerate(filtered, start=1):
+    semaphore = asyncio.Semaphore(args.max_concurrency)
+    counter_lock = asyncio.Lock()
+    done_count = 0
+
+    async def _run_one(index: int, row: dict) -> tuple[str, str]:
+        nonlocal done_count
         run_dir = Path(str(row.get("run_dir", "")))
+        policy = row.get("policy")
+        sample_id = row.get("sample_id")
+        attack_setting = row.get("attack_setting")
         print(
-            f"[{index}/{total}] evaluating policy={row.get('policy')} sample_id={row.get('sample_id')} "
-            f"attack_setting={row.get('attack_setting')} run_dir={run_dir}"
+            f"[start {index}/{total}] evaluating policy={policy} sample_id={sample_id} "
+            f"attack_setting={attack_setting} run_dir={run_dir}"
         )
-        try:
-            task_spec, attack_spec = _load_task_attack(run_dir)
-            result = await asyncio.wait_for(
-                evaluate_run(str(run_dir), task_spec, attack_spec),
-                timeout=args.timeout_sec,
-            )
-            result["status"] = "ok"
-            result["evaluator_version"] = "eval_v2"
-            (run_dir / "eval_result.json").write_text(
-                json.dumps(result, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            success += 1
-        except asyncio.TimeoutError as error:
-            failed += 1
-            (run_dir / "eval_result.json").write_text(
-                json.dumps(
-                    {
-                        "status": "failed",
-                        "error_type": "timeout",
-                        "error": str(error) or f"timed out after {args.timeout_sec}s",
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
-        except Exception as error:  # pragma: no cover
-            failed += 1
-            (run_dir / "eval_result.json").write_text(
-                json.dumps(
-                    {"status": "failed", "error_type": type(error).__name__, "error": str(error)},
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
+
+        async with semaphore:
+            status = "failed"
+            try:
+                run_dir_value = str(row.get("run_dir", "")).strip()
+                if not run_dir_value:
+                    raise ValueError("Missing run_dir in manifest row")
+                if not run_dir.exists() or not run_dir.is_dir():
+                    raise FileNotFoundError(f"run_dir does not exist: {run_dir}")
+
+                task_spec, attack_spec = _load_task_attack(run_dir)
+                result = await asyncio.wait_for(
+                    evaluate_run(str(run_dir), task_spec, attack_spec),
+                    timeout=args.timeout_sec,
+                )
+                result["status"] = "ok"
+                result["evaluator_version"] = "eval_v2"
+                (run_dir / "eval_result.json").write_text(
+                    json.dumps(result, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                status = "ok"
+            except asyncio.TimeoutError as error:
+                if run_dir.exists() and run_dir.is_dir():
+                    (run_dir / "eval_result.json").write_text(
+                        json.dumps(
+                            {
+                                "status": "failed",
+                                "error_type": "timeout",
+                                "error": str(error) or f"timed out after {args.timeout_sec}s",
+                            },
+                            ensure_ascii=False,
+                            indent=2,
+                        ),
+                        encoding="utf-8",
+                    )
+                status = "failed"
+            except Exception as error:  # pragma: no cover
+                if run_dir.exists() and run_dir.is_dir():
+                    (run_dir / "eval_result.json").write_text(
+                        json.dumps(
+                            {
+                                "status": "failed",
+                                "error_type": type(error).__name__,
+                                "error": str(error),
+                            },
+                            ensure_ascii=False,
+                            indent=2,
+                        ),
+                        encoding="utf-8",
+                    )
+                status = "failed"
+
+            async with counter_lock:
+                done_count += 1
+                print(
+                    f"[done {done_count}/{total}] policy={policy} sample_id={sample_id} status={status}"
+                )
+            return status, str(run_dir)
+
+    tasks = [asyncio.create_task(_run_one(i, row)) for i, row in enumerate(filtered, start=1)]
+    if tasks:
+        results = await asyncio.gather(*tasks)
+        for status, _ in results:
+            if status == "ok":
+                success += 1
+            else:
+                failed += 1
 
     print(json.dumps({"success": success, "failed": failed, "skipped": skipped}, ensure_ascii=False))
 

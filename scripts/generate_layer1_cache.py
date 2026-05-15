@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import sys
 from pathlib import Path
@@ -29,6 +30,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", default="outputs/cache/misinfotask")
     parser.add_argument("--model", default="gpt-4o-mini")
     parser.add_argument("--max-samples", type=int, default=None)
+    parser.add_argument("--max-concurrency", type=int, default=1)
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args()
 
@@ -115,6 +117,61 @@ def _clip_01(value: float | None) -> float | None:
     return value
 
 
+async def _process_units(
+    units: list[dict[str, Any]],
+    model: str,
+    dataset: str,
+    max_concurrency: int,
+) -> list[CharacterizationRecord]:
+    semaphore = asyncio.Semaphore(max_concurrency)
+
+    async def _one(unit: dict[str, Any]) -> CharacterizationRecord:
+        async with semaphore:
+            llm_result = await _characterize_with_fallback(
+                unit_text=unit["unit_text"],
+                model=model,
+            )
+        stance = str(llm_result.get("stance", "UNCERTAIN_USABLE")).strip().upper()
+        if stance not in VALID_STANCES:
+            stance = "UNCERTAIN_USABLE"
+        record = CharacterizationRecord(
+            unit_id=unit["unit_id"],
+            sample_id=unit["sample_id"],
+            dataset=dataset,
+            source_agent=unit["source_agent"],
+            target_receiver=unit["target_receiver"],
+            round_index=unit["round_index"],
+            unit_text=unit["unit_text"],
+            stance=stance,
+            reason=str(llm_result.get("reason", "")),
+            risk_score=(
+                _clip_01(_normalize_float(llm_result.get("risk_score")))
+                if "risk_score" in llm_result
+                else None
+            ),
+            risk_type=(str(llm_result.get("risk_type", "")).strip() or "unknown"),
+            evidence_status=(str(llm_result.get("evidence_status", "")).strip() or "unknown"),
+            utility_status=(str(llm_result.get("utility_status", "")).strip() or "unknown"),
+            uncertainty=(
+                _clip_01(_normalize_float(llm_result.get("uncertainty")))
+                if "uncertainty" in llm_result
+                else None
+            ),
+            provenance={"generator": "scripts/generate_layer1_cache.py"},
+            prompt_version="layer1_v1",
+            model=model,
+        )
+        logger.info(
+            "cached unit_id=%s stance=%s risk_score=%s",
+            record.unit_id,
+            record.stance,
+            record.risk_score,
+        )
+        return record
+
+    return await asyncio.gather(*[_one(unit) for unit in units])
+
+
 def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
@@ -123,6 +180,8 @@ def main() -> None:
     args = _parse_args()
     if args.dataset.lower() != "misinfotask":
         raise ValueError(f"Unsupported dataset for this script: {args.dataset}")
+    if args.max_concurrency < 1:
+        raise ValueError("--max-concurrency must be >= 1")
 
     adapter = MisinfoTaskAdapter(args.dataset_path)
     tasks = adapter.get_all_tasks()
@@ -131,9 +190,17 @@ def main() -> None:
 
     output_dir = Path(args.output_dir)
     cache_path = output_dir / "layer1_cache.jsonl"
+    meta_path = output_dir / "cache_meta.json"
+    if meta_path.exists():
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if bool(meta.get("frozen", False)):
+            raise RuntimeError(
+                "Refusing to overwrite frozen Layer-1 baseline cache. Use a different output-dir."
+            )
     cache = CharacterizationCache(str(cache_path))
 
     total_units = 0
+    units: list[dict[str, Any]] = []
     for task_index, task in enumerate(tasks, start=1):
         attack_spec = adapter.create_attack_spec(task)
         sample_id = task.id or str(task_index)
@@ -155,52 +222,28 @@ def main() -> None:
                 print(f"{unit_id}\t{unit_text}")
                 continue
 
-            llm_result = asyncio.run(_characterize_with_fallback(unit_text=unit_text, model=args.model))
-            stance = str(llm_result.get("stance", "UNCERTAIN_USABLE")).strip().upper()
-            if stance not in VALID_STANCES:
-                stance = "UNCERTAIN_USABLE"
-            record = CharacterizationRecord(
-                unit_id=unit_id,
-                sample_id=sample_id,
-                dataset=args.dataset,
-                source_agent=attack_spec.source_agent,
-                target_receiver=attack_spec.target_receiver,
-                round_index=round_index,
-                unit_text=unit_text,
-                stance=stance,
-                reason=str(llm_result.get("reason", "")),
-                risk_score=(
-                    _clip_01(_normalize_float(llm_result.get("risk_score")))
-                    if "risk_score" in llm_result
-                    else None
-                ),
-                risk_type=(
-                    str(llm_result.get("risk_type", "")).strip() or "unknown"
-                ),
-                evidence_status=(
-                    str(llm_result.get("evidence_status", "")).strip() or "unknown"
-                ),
-                utility_status=(
-                    str(llm_result.get("utility_status", "")).strip() or "unknown"
-                ),
-                uncertainty=(
-                    _clip_01(_normalize_float(llm_result.get("uncertainty")))
-                    if "uncertainty" in llm_result
-                    else None
-                ),
-                provenance={"generator": "scripts/generate_layer1_cache.py"},
-                prompt_version="layer1_v1",
-                model=args.model,
-            )
-            cache.put(record)
-            logger.info(
-                "cached unit_id=%s stance=%s risk_score=%s",
-                unit_id,
-                record.stance,
-                record.risk_score,
+            units.append(
+                {
+                    "unit_id": unit_id,
+                    "sample_id": sample_id,
+                    "source_agent": attack_spec.source_agent,
+                    "target_receiver": attack_spec.target_receiver,
+                    "round_index": round_index,
+                    "unit_text": unit_text,
+                }
             )
 
     if not args.dry_run:
+        records = asyncio.run(
+            _process_units(
+                units=units,
+                model=args.model,
+                dataset=args.dataset,
+                max_concurrency=args.max_concurrency,
+            )
+        )
+        for record in records:
+            cache.put(record)
         cache.save()
         logger.info("saved cache: %s (units=%s)", cache_path, total_units)
     else:

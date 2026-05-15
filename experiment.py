@@ -16,7 +16,7 @@ from attack import HijackAgent
 from communication import CommunicationTopology, MessageBus, RuntimeContext
 from datasets.base import AttackSpec, TaskSpec
 from dsr_interceptors import DSRTracer, Layer1StanceAssigner, Layer2ContextRouter, PassThroughRouter
-from experiment_records import CharacterizationCache
+from experiment_records import CharacterizationCache, validate_layer1_cache
 from protocol_objects import Message, to_jsonable
 
 logger = logging.getLogger(__name__)
@@ -117,6 +117,11 @@ class ExperimentFactory:
         def build_layer1_assigner() -> Layer1StanceAssigner:
             if config.use_layer1_cache:
                 cache_path = config.layer1_cache_path or "outputs/layer1_cache.jsonl"
+                validate_layer1_cache(
+                    cache_path=cache_path,
+                    expected_model=config.model,
+                    expected_prompt_version="layer1_v1",
+                )
                 cache = CharacterizationCache(cache_path)
                 cache.load()
                 return Layer1StanceAssigner(

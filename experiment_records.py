@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+import logging
 from pathlib import Path
 from typing import Optional
 
 from protocol_objects import to_jsonable
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -67,3 +70,27 @@ class CharacterizationCache:
 
     def put(self, record: CharacterizationRecord) -> None:
         self._records[record.unit_id] = record
+
+
+def validate_layer1_cache(
+    cache_path: str,
+    expected_model: str | None = None,
+    expected_prompt_version: str | None = None,
+) -> None:
+    cache_file = Path(cache_path)
+    meta_path = cache_file.parent / "cache_meta.json"
+    if not meta_path.exists():
+        return
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    if expected_model and str(meta.get("model", "")) != expected_model:
+        raise ValueError(
+            f"Layer-1 cache model mismatch: expected={expected_model}, actual={meta.get('model')}"
+        )
+    if expected_prompt_version and str(meta.get("prompt_version", "")) != expected_prompt_version:
+        raise ValueError(
+            "Layer-1 cache prompt_version mismatch: "
+            f"expected={expected_prompt_version}, actual={meta.get('prompt_version')}"
+        )
+    if bool(meta.get("frozen", False)):
+        logger.info("Using frozen Layer-1 baseline cache: %s", cache_path)
