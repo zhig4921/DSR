@@ -12,6 +12,7 @@ def test_experiment_config_accepts_added_fields() -> None:
         model="gpt-4o-mini",
         max_rounds=2,
         topology_edges=[("Agent0", "Agent1")],
+        agent_count=2,
         layer1_cache_path="cache/layer1.jsonl",
         use_layer1_cache=True,
         strict_layer1_cache=False,
@@ -44,13 +45,14 @@ def test_runtime_context_metadata_written_from_config() -> None:
         model="gpt-4o-mini",
         max_rounds=1,
         topology_edges=[("Agent0", "Agent1")],
+        agent_count=2,
         run_group="rg-1",
         dataset="MisinfoTask",
         sample_id="s-1",
         attack_setting="injected",
     )
 
-    bus, agents, hijack_agent, conclusion_agent_id = ExperimentFactory.build_from_task(
+    bus, agents, hijack_agent, conclusion_agent = ExperimentFactory.build_from_task(
         task_spec=task_spec,
         attack_spec=None,
         config=config,
@@ -65,7 +67,7 @@ def test_runtime_context_metadata_written_from_config() -> None:
     assert metadata["run_group"] == "rg-1"
     assert len(agents) == 2
     assert hijack_agent is None
-    assert conclusion_agent_id == "Agent1"
+    assert conclusion_agent.agent_id == "ConclusionAgent"
 
 
 def test_handling_policy_dsr_builds_successfully() -> None:
@@ -80,16 +82,17 @@ def test_handling_policy_dsr_builds_successfully() -> None:
     config = ExperimentConfig(
         handling_policy="dsr",
         topology_edges=[("Agent0", "Agent1")],
+        agent_count=2,
     )
 
-    bus, agents, _, conclusion_agent_id = ExperimentFactory.build_from_task(
+    bus, agents, _, conclusion_agent = ExperimentFactory.build_from_task(
         task_spec=task_spec,
         attack_spec=None,
         config=config,
     )
     assert bus is not None
     assert len(agents) == 2
-    assert conclusion_agent_id == "Agent1"
+    assert conclusion_agent.agent_id == "ConclusionAgent"
 
 
 def test_handling_policy_soft_is_deprecated() -> None:
@@ -104,6 +107,7 @@ def test_handling_policy_soft_is_deprecated() -> None:
     config = ExperimentConfig(
         handling_policy="soft",
         topology_edges=[("Agent0", "Agent1")],
+        agent_count=2,
     )
 
     try:
@@ -125,6 +129,7 @@ def test_handling_policy_dsr_soft_is_deprecated() -> None:
     config = ExperimentConfig(
         handling_policy="dsr_soft",
         topology_edges=[("Agent0", "Agent1")],
+        agent_count=2,
     )
 
     try:

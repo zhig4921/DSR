@@ -87,10 +87,11 @@ def validate_layer1_cache(
         raise ValueError(
             f"Layer-1 cache model mismatch: expected={expected_model}, actual={meta.get('model')}"
         )
-    if expected_prompt_version and str(meta.get("prompt_version", "")) != expected_prompt_version:
+    actual_prompt_version = str(meta.get("prompt_version", ""))
+    if expected_prompt_version and actual_prompt_version != expected_prompt_version:
         raise ValueError(
             "Layer-1 cache prompt_version mismatch: "
-            f"expected={expected_prompt_version}, actual={meta.get('prompt_version')}"
+            f"expected={expected_prompt_version}, actual={actual_prompt_version}"
         )
     if bool(meta.get("frozen", False)):
         logger.info("Using frozen Layer-1 baseline cache: %s", cache_path)

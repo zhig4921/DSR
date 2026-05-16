@@ -46,7 +46,10 @@ def test_base_pool_update_and_context_build() -> None:
 
     assert received is not None
     context = agent.build_visible_context()
-    assert " [Unverified]: A is cheaper than B" in context
+    assert "[Tentative hypotheses]" in context
+    assert "Allowed use: hypothesis, candidate direction, verification target" in context
+    assert "Not allowed: cite as final evidence unless independently supported" in context
+    assert "[Unverified]" not in context
 
 
 def test_llm_agent_act_with_mock(monkeypatch) -> None:

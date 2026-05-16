@@ -51,8 +51,10 @@ def main() -> None:
             record_count += 1
             unit_id = str(payload.get("unit_id", ""))
             round_index = _extract_round_index(unit_id)
-            if round_index is not None and round_index > 5:
-                raise ValueError(f"Found round index > 5 in unit_id: {unit_id}")
+            if round_index is None:
+                raise ValueError(f"Missing round suffix in unit_id: {unit_id}")
+            if round_index != 1:
+                raise ValueError(f"Expected only round1 unit_ids, got round{round_index}: {unit_id}")
 
     meta = {
         "dataset": args.dataset,

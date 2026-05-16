@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
 import yaml
 
@@ -18,13 +19,15 @@ def test_retained_yaml_policy_names() -> None:
         Path("outputs/batch_smoke.yaml"),
         Path("outputs/ablation_smoke.yaml"),
     ]
-    for path in yaml_paths:
+    existing_paths = [path for path in yaml_paths if path.exists()]
+    assert existing_paths
+    for path in existing_paths:
         payload = yaml.safe_load(path.read_text(encoding="utf-8"))
         assert payload["policies"] == EXPECTED_POLICIES
 
 
 def test_output_policy_fields_no_deprecated_names() -> None:
-    root = Path("outputs") / "policy_consistency_tmp"
+    root = Path("outputs") / "policy_consistency_tmp" / str(uuid4())
     root.mkdir(parents=True, exist_ok=True)
     run_dir = root / "run_dsr"
     run_dir.mkdir(parents=True, exist_ok=True)

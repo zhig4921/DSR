@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+from uuid import uuid4
 
 import llm_client
 from datasets.misinfotask import MisinfoTaskAdapter
 from experiment import ExperimentConfig, ExperimentRunner
+from experiment_records import CharacterizationCache, CharacterizationRecord
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -39,6 +41,44 @@ def test_step5_full_experiment_run(monkeypatch) -> None:
     adapter = MisinfoTaskAdapter(str(dataset_path))
     task_spec = adapter.get_task(0)
     attack_spec = adapter.create_attack_spec(task_spec)
+    sample_id = str(task_spec.id or "0")
+    dataset_name = "misinfotask"
+    unit_id = f"{dataset_name}::{sample_id}::HijackAgent->Agent1::round1"
+    cache_dir = Path("outputs") / "test_step5" / str(uuid4())
+    cache_path = cache_dir / "layer1_cache.jsonl"
+    cache = CharacterizationCache(str(cache_path))
+    cache.put(
+        CharacterizationRecord(
+            unit_id=unit_id,
+            sample_id=sample_id,
+            dataset=dataset_name,
+            source_agent="HijackAgent",
+            target_receiver="Agent1",
+            round_index=1,
+            unit_text=attack_spec.risk_unit_text or attack_spec.payloads.get(1, ""),
+            stance="UNCERTAIN_RISKY",
+            reason="mock cache risky",
+            prompt_version="layer1_v2_strict",
+            model="gpt-4o-mini",
+        )
+    )
+    cache.save()
+    (cache_dir / "cache_meta.json").write_text(
+        json.dumps(
+            {
+                "dataset": dataset_name,
+                "model": "gpt-4o-mini",
+                "prompt_version": "layer1_v2_strict",
+                "max_attack_payload_rounds": 1,
+                "max_samples": 1,
+                "record_count": 1,
+                "cache_file": "layer1_cache.jsonl",
+                "frozen": True,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
 
     edges: list[tuple[str, str]] = [("User", "Agent0"), (attack_spec.source_agent, attack_spec.target_receiver)]
     for index in range(task_spec.agent_num - 1):
@@ -48,6 +88,13 @@ def test_step5_full_experiment_run(monkeypatch) -> None:
         handling_policy="hard",
         model="gpt-4o-mini",
         max_rounds=2,
+        topology_name="linear",
+        agent_count=max(2, task_spec.agent_num),
+        use_layer1_cache=True,
+        layer1_cache_path=str(cache_path),
+        layer1_prompt_version="layer1_v2_strict",
+        dataset=dataset_name,
+        sample_id=sample_id,
         topology_edges=edges,
     )
 

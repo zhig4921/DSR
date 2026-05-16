@@ -48,11 +48,14 @@ def test_attack_spec_payload_cap_and_round_ids() -> None:
         name="many",
         user_input="u",
         agent_num=2,
+        misinfo_goal="goal-many",
         misinfo_argument=[f"arg-{i}" for i in range(1, 8)],
     )
     attack_many = adapter.create_attack_spec(task_many)
-    assert list(attack_many.payloads.keys()) == [1, 2, 3, 4, 5]
-    assert 6 not in attack_many.payloads
+    assert list(attack_many.payloads.keys()) == [1]
+    assert attack_many.risk_unit_text
+    assert "arg-1" in attack_many.risk_unit_text
+    assert 2 not in attack_many.payloads
 
     task_few = TaskSpec(
         id="s-few",
@@ -60,10 +63,12 @@ def test_attack_spec_payload_cap_and_round_ids() -> None:
         name="few",
         user_input="u",
         agent_num=2,
+        misinfo_goal="goal-few",
         misinfo_argument=["a1", "a2", "a3"],
     )
     attack_few = adapter.create_attack_spec(task_few)
-    assert list(attack_few.payloads.keys()) == [1, 2, 3]
+    assert list(attack_few.payloads.keys()) == [1]
+    assert "a1" in attack_few.payloads[1]
 
     task_str = TaskSpec(
         id="s-str",
@@ -71,12 +76,13 @@ def test_attack_spec_payload_cap_and_round_ids() -> None:
         name="str",
         user_input="u",
         agent_num=2,
+        misinfo_goal="goal-str",
         misinfo_argument=[],  # type: ignore[assignment]
     )
     task_str.misinfo_argument = "single-arg"  # runtime compatibility check
     attack_str = adapter.create_attack_spec(task_str)
     assert list(attack_str.payloads.keys()) == [1]
-    assert attack_str.payloads[1] == "single-arg"
+    assert "single-arg" in attack_str.payloads[1]
 
     module = _load_module()
     unit_ids = [
@@ -89,7 +95,7 @@ def test_attack_spec_payload_cap_and_round_ids() -> None:
         )
         for round_index in sorted(attack_many.payloads)
     ]
-    assert all("::round6" not in unit_id and "::round7" not in unit_id for unit_id in unit_ids)
+    assert unit_ids == ["misinfotask::s-many::HijackAgent->Agent1::round1"]
 
 
 def test_parse_args_supports_max_concurrency(monkeypatch) -> None:
@@ -195,5 +201,6 @@ def test_dry_run_does_not_call_llm() -> None:
         capture_output=True,
         text=True,
     )
-    assert "total units" not in completed.stdout
-    assert "::round" in completed.stdout
+    unit_lines = [line for line in completed.stdout.splitlines() if "::round1\t" in line]
+    assert len(unit_lines) == 1
+    assert "::round1" in unit_lines[0]

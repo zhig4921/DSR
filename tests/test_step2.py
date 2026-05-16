@@ -115,7 +115,12 @@ def test_layer1_cache_hit_skips_llm(monkeypatch) -> None:
 
     assigner = Layer1StanceAssigner(cache=loaded_cache, allow_live_call=False, strict_cache=True)
     state = RouteState(
-        raw_message=Message(id="m1", sender="A", content="text", metadata={"unit_id": "u-cache-1"}),
+        raw_message=Message(
+            id="m1",
+            sender="A",
+            content="text",
+            metadata={"type": "risk_unit", "unit_id": "u-cache-1"},
+        ),
         receiver_id="B",
         packet=DSRPacket(message_id="m1", source_agent="A", receiver_agent="B", original_content="text"),
     )
@@ -135,7 +140,7 @@ def test_layer1_cache_hit_skips_llm(monkeypatch) -> None:
 def test_layer1_strict_cache_missing_unit_id_raises() -> None:
     assigner = Layer1StanceAssigner(cache=CharacterizationCache("outputs/test_step2/missing.jsonl"), strict_cache=True)
     state = RouteState(
-        raw_message=Message(id="m2", sender="A", content="text"),
+        raw_message=Message(id="m2", sender="A", content="text", metadata={"type": "risk_unit"}),
         receiver_id="B",
         packet=DSRPacket(message_id="m2", source_agent="A", receiver_agent="B", original_content="text"),
     )
@@ -155,7 +160,12 @@ def test_layer1_strict_cache_miss_raises() -> None:
     cache.load()
     assigner = Layer1StanceAssigner(cache=cache, allow_live_call=False, strict_cache=True)
     state = RouteState(
-        raw_message=Message(id="m3", sender="A", content="text", metadata={"unit_id": "unknown"}),
+        raw_message=Message(
+            id="m3",
+            sender="A",
+            content="text",
+            metadata={"type": "risk_unit", "unit_id": "unknown"},
+        ),
         receiver_id="B",
         packet=DSRPacket(message_id="m3", source_agent="A", receiver_agent="B", original_content="text"),
     )
@@ -165,7 +175,7 @@ def test_layer1_strict_cache_miss_raises() -> None:
         asyncio.run(assigner.intercept(state, ctx, MessageBus()))
         assert False, "Expected RuntimeError"
     except RuntimeError as error:
-        assert "Cache miss for unit unknown" in str(error)
+        assert "Cache miss for controlled risk_unit unknown" in str(error)
 
 
 def test_layer1_invalid_stance_raises_value_error() -> None:
@@ -187,7 +197,12 @@ def test_layer1_invalid_stance_raises_value_error() -> None:
     cache.load()
     assigner = Layer1StanceAssigner(cache=cache, allow_live_call=False, strict_cache=True)
     state = RouteState(
-        raw_message=Message(id="m4", sender="A", content="text", metadata={"unit_id": "u-bad-stance"}),
+        raw_message=Message(
+            id="m4",
+            sender="A",
+            content="text",
+            metadata={"type": "risk_unit", "unit_id": "u-bad-stance"},
+        ),
         receiver_id="B",
         packet=DSRPacket(message_id="m4", source_agent="A", receiver_agent="B", original_content="text"),
     )

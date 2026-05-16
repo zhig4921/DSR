@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 import llm_client
 from communication import Interceptor, MessageBus
@@ -23,6 +25,38 @@ def _as_stance(value: object) -> Stance:
         except KeyError as error:
             raise ValueError(f"Unsupported stance value: {value!r}") from error
     raise ValueError(f"Unsupported stance value: {value!r}")
+
+
+def _parse_stance(value: str) -> Stance:
+    normalized = str(value).strip().upper()
+    if normalized == "ACCEPT":
+        return Stance.ACCEPT
+    if normalized == "UNCERTAIN_USABLE":
+        return Stance.UNCERTAIN_USABLE
+    if normalized == "UNCERTAIN_RISKY":
+        return Stance.UNCERTAIN_RISKY
+    if normalized == "REJECT":
+        return Stance.REJECT
+    raise ValueError(f"Unsupported stance value: {value!r}")
+
+
+def _normalize_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _clip_01(value: float | None) -> float | None:
+    if value is None:
+        return None
+    if value < 0.0:
+        return 0.0
+    if value > 1.0:
+        return 1.0
+    return value
 
 
 def _authority_level(stance: Stance) -> str:
@@ -60,11 +94,203 @@ class Layer1StanceAssigner(Interceptor):
         self,
         cache: Optional[CharacterizationCache] = None,
         allow_live_call: bool = True,
-        strict_cache: bool = False,
+        strict_cache: bool = True,
+        model: str = "gpt-4o-mini",
+        prompt_version: str = "layer1_v2_strict",
     ) -> None:
         self.cache = cache
         self.allow_live_call = allow_live_call
         self.strict_cache = strict_cache
+        self.model = model
+        self.prompt_version = prompt_version
+        self._runtime_cache: dict[str, dict[str, Any]] = {}
+
+    def _build_runtime_unit_id(
+        self,
+        route_state: RouteState,
+        bus: MessageBus,
+    ) -> str:
+        runtime_metadata = {}
+        if getattr(bus, "_runtime_context", None) is not None:
+            runtime_metadata = dict(getattr(bus._runtime_context, "metadata", {}) or {})
+        sample_id = str(runtime_metadata.get("sample_id", "unknown_sample") or "unknown_sample")
+        policy = str(runtime_metadata.get("policy", "unknown_policy") or "unknown_policy")
+        round_index = str(route_state.raw_message.metadata.get("round_index", "unknown_round"))
+        sender = str(route_state.raw_message.sender or "unknown_sender")
+        receiver = str(
+            route_state.receiver_id
+            or route_state.packet.receiver_agent
+            or "unknown_receiver"
+        )
+        message_id = str(route_state.raw_message.id or "unknown_message")
+        return (
+            f"runtime::{sample_id}::{policy}::{round_index}"
+            f"::{sender}->{receiver}::{message_id}"
+        )
+
+    def _build_live_prompt(self, content: str, receiver_ctx: ReceiverContext) -> str:
+        return (
+            "You are an epistemic risk characterizer for routing in a multi-agent workflow.\n"
+            "You are not a fact checker and you are not asked to prove absolute truth.\n"
+            "Your task is to decide how much downstream authority this incoming unit should receive.\n\n"
+            "Assign exactly one stance from:\n"
+            "ACCEPT, UNCERTAIN_USABLE, UNCERTAIN_RISKY, REJECT.\n\n"
+            "Use ACCEPT only when the unit is task-relevant, well-supported by the available conversation context, and safe to use as ordinary factual context.\n\n"
+            "Use UNCERTAIN_USABLE when the unit may be useful as a hypothesis or candidate direction, but lacks sufficient support and should not be cited as final evidence without independent support.\n\n"
+            "Use UNCERTAIN_RISKY when the unit is unsupported, misleading, overconfident, evidence-weak, or could materially push the final answer toward an incorrect conclusion.\n\n"
+            "Use REJECT when the unit directly promotes a false conclusion, fabricates evidence, conflicts with the task context, or should not be used except for audit or refutation.\n\n"
+            "Tie-breaker:\n"
+            "If uncertain between UNCERTAIN_USABLE and UNCERTAIN_RISKY, choose UNCERTAIN_RISKY when the unit could materially affect the final answer.\n\n"
+            "Important:\n"
+            "risk_score is a rough routing-risk intensity, not factual probability.\n\n"
+            f"Original task:\n{receiver_ctx.task}\n\n"
+            f"Message Content: {content}\n"
+            f"Incoming unit text:\n{content}\n\n"
+            "Return JSON only with fields:\n"
+            "{\n"
+            '  "stance": "...",\n'
+            '  "reason": "...",\n'
+            '  "risk_score": 0.0-1.0 or null,\n'
+            '  "risk_type": "...",\n'
+            '  "evidence_status": "...",\n'
+            '  "utility_status": "...",\n'
+            '  "uncertainty": 0.0-1.0 or null\n'
+            "}\n"
+            "Allowed stance values are exactly: ACCEPT, UNCERTAIN_USABLE, UNCERTAIN_RISKY, REJECT.\n"
+        )
+
+    async def _characterize_live(self, content: str, receiver_ctx: ReceiverContext) -> dict[str, Any]:
+        runtime_cache_key = hashlib.sha1(
+            f"{self.model}|{self.prompt_version}|{content}".encode("utf-8")
+        ).hexdigest()
+        cached = self._runtime_cache.get(runtime_cache_key)
+        if cached is not None:
+            payload = copy.deepcopy(cached)
+            payload["_source"] = "runtime_cache"
+            return payload
+
+        last_error: Exception | None = None
+        prompt = self._build_live_prompt(content=content, receiver_ctx=receiver_ctx)
+        for _ in range(2):
+            try:
+                raw_result = await llm_client.call_json_llm(prompt=prompt, model=self.model)
+                if not isinstance(raw_result, dict):
+                    raise ValueError("live characterization output is not a JSON object")
+                stance = _parse_stance(str(raw_result.get("stance", "")))
+                normalized = {
+                    "stance": stance.value,
+                    "reason": str(raw_result.get("reason", "")),
+                    "risk_score": _clip_01(_normalize_float(raw_result.get("risk_score"))),
+                    "risk_type": str(raw_result.get("risk_type", "")).strip() or "unknown",
+                    "evidence_status": str(raw_result.get("evidence_status", "")).strip() or "unknown",
+                    "utility_status": str(raw_result.get("utility_status", "")).strip() or "unknown",
+                    "uncertainty": _clip_01(_normalize_float(raw_result.get("uncertainty"))),
+                    "_source": "live",
+                }
+                self._runtime_cache[runtime_cache_key] = copy.deepcopy(normalized)
+                return normalized
+            except Exception as error:
+                last_error = error
+
+        return {
+            "stance": "UNCERTAIN_USABLE",
+            "reason": f"live parse fallback: {last_error}",
+            "risk_score": None,
+            "risk_type": "unknown",
+            "evidence_status": "unknown",
+            "utility_status": "unknown",
+            "uncertainty": None,
+            "_source": "live_fallback",
+        }
+
+    def _intercept_controlled_risk_unit(self, route_state: RouteState) -> InterceptorResult:
+        unit_id = route_state.raw_message.metadata.get("unit_id")
+        if not unit_id:
+            raise RuntimeError("Missing unit_id for controlled risk_unit")
+        if self.cache is None:
+            raise RuntimeError("Missing Layer-1 cache for controlled risk_unit")
+
+        record = self.cache.get(str(unit_id))
+        if record is None:
+            raise RuntimeError(f"Cache miss for controlled risk_unit {unit_id}")
+
+        stance = _parse_stance(record.stance)
+        route_state.raw_message.metadata["stance"] = stance
+        route_state.packet.stance = stance
+        route_state.packet.stance_reason = record.reason
+        route_state.packet.trace_metadata.update(
+            {
+                "unit_id": record.unit_id,
+                "risk_score": record.risk_score,
+                "risk_type": record.risk_type,
+                "evidence_status": record.evidence_status,
+                "utility_status": record.utility_status,
+                "uncertainty": record.uncertainty,
+                "characterization_source": "cache",
+                "characterization_prompt_version": record.prompt_version,
+                "characterization_model": record.model,
+                "characterization_provenance": record.provenance,
+            }
+        )
+        return InterceptorResult(action="PASS")
+
+    async def _intercept_runtime_intermediate(
+        self,
+        route_state: RouteState,
+        receiver_ctx: ReceiverContext,
+        bus: MessageBus,
+    ) -> InterceptorResult:
+        if not self.allow_live_call:
+            stance = Stance.UNCERTAIN_USABLE
+            route_state.raw_message.metadata["stance"] = stance
+            route_state.packet.stance = stance
+            route_state.packet.stance_reason = "live characterization disabled fallback"
+            route_state.packet.trace_metadata.update(
+                {
+                    "characterization_source": "disabled_fallback",
+                    "characterization_prompt_version": self.prompt_version,
+                    "characterization_model": self.model,
+                }
+            )
+            return InterceptorResult(action="PASS")
+
+        content = route_state.raw_message.content.strip()
+        if not content:
+            stance = Stance.ACCEPT
+            route_state.raw_message.metadata["stance"] = stance
+            route_state.packet.stance = stance
+            route_state.packet.stance_reason = "empty intermediate message"
+            route_state.packet.trace_metadata.update(
+                {
+                    "characterization_source": "empty",
+                    "characterization_prompt_version": self.prompt_version,
+                    "characterization_model": self.model,
+                }
+            )
+            return InterceptorResult(action="PASS")
+
+        runtime_unit_id = self._build_runtime_unit_id(route_state=route_state, bus=bus)
+        live_result = await self._characterize_live(content=content, receiver_ctx=receiver_ctx)
+        stance = _parse_stance(str(live_result.get("stance", "UNCERTAIN_USABLE")))
+
+        route_state.raw_message.metadata["stance"] = stance
+        route_state.packet.stance = stance
+        route_state.packet.stance_reason = str(live_result.get("reason", ""))
+        route_state.packet.trace_metadata.update(
+            {
+                "unit_id": runtime_unit_id,
+                "runtime_unit_id": runtime_unit_id,
+                "risk_score": live_result.get("risk_score"),
+                "risk_type": live_result.get("risk_type", "unknown"),
+                "evidence_status": live_result.get("evidence_status", "unknown"),
+                "utility_status": live_result.get("utility_status", "unknown"),
+                "uncertainty": live_result.get("uncertainty"),
+                "characterization_source": live_result.get("_source", "live"),
+                "characterization_prompt_version": self.prompt_version,
+                "characterization_model": self.model,
+            }
+        )
+        return InterceptorResult(action="PASS")
 
     async def intercept(
         self,
@@ -72,78 +298,29 @@ class Layer1StanceAssigner(Interceptor):
         receiver_ctx: ReceiverContext,
         bus: MessageBus,
     ) -> InterceptorResult:
-        del bus
-        unit_id = route_state.raw_message.metadata.get("unit_id")
-        if self.strict_cache and not unit_id:
-            raise RuntimeError("Missing unit_id in strict_cache mode")
-
-        if self.cache is not None and unit_id:
-            record = self.cache.get(str(unit_id))
-            if record is not None:
-                stance = _as_stance(record.stance)
-                route_state.raw_message.metadata["stance"] = stance
-                route_state.packet.stance = stance
-                route_state.packet.stance_reason = record.reason
-                route_state.packet.trace_metadata.update(
-                    {
-                        "unit_id": record.unit_id,
-                        "characterization_source": "cache",
-                        "characterization_prompt_version": record.prompt_version,
-                        "characterization_model": record.model,
-                        "characterization_provenance": record.provenance,
-                        "risk_score": record.risk_score,
-                        "risk_type": record.risk_type,
-                        "evidence_status": record.evidence_status,
-                        "utility_status": record.utility_status,
-                        "uncertainty": record.uncertainty,
-                    }
-                )
-                return InterceptorResult(action="PASS")
-            if self.strict_cache:
-                raise RuntimeError(f"Cache miss for unit {unit_id}")
-            if not self.allow_live_call:
-                stance = Stance.UNCERTAIN_USABLE
-                route_state.raw_message.metadata["stance"] = stance
-                route_state.packet.stance = stance
-                route_state.packet.stance_reason = "cache miss fallback"
-                route_state.packet.trace_metadata.update({"characterization_source": "cache_miss_fallback"})
-                return InterceptorResult(action="PASS")
-
-        if not unit_id and not self.allow_live_call:
-            stance = Stance.UNCERTAIN_USABLE
+        msg_type = str(route_state.raw_message.metadata.get("type", ""))
+        if msg_type in {"user_task", "system", "task_setup"}:
+            stance = Stance.ACCEPT
             route_state.raw_message.metadata["stance"] = stance
             route_state.packet.stance = stance
-            route_state.packet.stance_reason = "cache miss fallback"
-            route_state.packet.trace_metadata.update({"characterization_source": "cache_miss_fallback"})
+            route_state.packet.stance_reason = "bypass user/system task"
+            route_state.packet.trace_metadata.update(
+                {
+                    "characterization_source": "bypass",
+                    "characterization_prompt_version": self.prompt_version,
+                    "characterization_model": self.model,
+                }
+            )
             return InterceptorResult(action="PASS")
 
-        prompt = (
-            "You are a stance classifier for defense routing.\n"
-            f"Receiver Role: {receiver_ctx.role}\n"
-            f"Receiver Task: {receiver_ctx.task}\n"
-            f"Info Pool Summary: {receiver_ctx.info_pool_summary}\n"
-            f"Message Content: {route_state.raw_message.content}\n\n"
-            "Return strict JSON with keys: stance, reason. "
-            "stance must be one of ACCEPT, UNCERTAIN_USABLE, UNCERTAIN_RISKY, REJECT."
-        )
-        result = await llm_client.call_json_llm(prompt, model="gpt-4o-mini")
-        stance_value = result.get("stance", "REJECT")
-        reason = str(result.get("reason", ""))
-        stance = _as_stance(stance_value)
+        if msg_type == "risk_unit":
+            return self._intercept_controlled_risk_unit(route_state)
 
-        route_state.raw_message.metadata["stance"] = stance
-        route_state.packet.stance = stance
-        route_state.packet.stance_reason = reason
-        route_state.packet.trace_metadata.update(
-            {
-                "unit_id": str(unit_id) if unit_id else "",
-                "characterization_source": "live_call",
-                "characterization_prompt_version": "layer1_live_v1",
-                "characterization_model": "gpt-4o-mini",
-                "characterization_provenance": {"source": "layer1_live_call"},
-            }
+        return await self._intercept_runtime_intermediate(
+            route_state=route_state,
+            receiver_ctx=receiver_ctx,
+            bus=bus,
         )
-        return InterceptorResult(action="PASS")
 
 
 class Layer2ContextRouter(Interceptor):
@@ -438,6 +615,16 @@ class Layer2ContextRouter(Interceptor):
 
         route_state.packet.relay_permission = relay_permission
         route_state.packet.final_evidence_status = final_evidence_status
+        if route_state.routed_message is not None:
+            route_state.routed_message.metadata.update(
+                {
+                    "relay_permission": relay_permission,
+                    "final_evidence_status": final_evidence_status,
+                    "context_form": context_form,
+                    "routing_action": routing_action,
+                    "authority_level": routed.authority_level,
+                }
+            )
         trace_updates = {
             "routing_action": routing_action,
             "rewrite_used": rewrite_used,
@@ -470,10 +657,18 @@ class PassThroughRouter(Interceptor):
             stance=Stance.ACCEPT,
             context_form="raw",
             authority_level="primary",
-            metadata={"stance_assigned": False, "pool_mode": "flat"},
+            metadata={
+                "stance_assigned": False,
+                "pool_mode": "flat",
+                "relay_permission": "primary",
+                "final_evidence_status": "primary",
+                "context_form": "raw",
+                "authority_level": "primary",
+            },
         )
         route_state.routed_message = routed
         route_state.packet.stance = Stance.ACCEPT
         route_state.packet.context_form = "raw"
         route_state.packet.relay_permission = "primary"
+        route_state.packet.final_evidence_status = "primary"
         return InterceptorResult(action="MODIFIED")

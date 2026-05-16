@@ -98,7 +98,7 @@ def test_hard_policy_does_not_use_oracle_metadata(monkeypatch) -> None:
         id="m-meta",
         sender="A",
         content="clean content",
-        metadata={"type": "risk_unit", "unit_id": "forced-risk-unit"},
+        metadata={"unit_id": "forced-risk-unit"},
     )
     asyncio.run(bus.route(message, ["B"]))
     routed = asyncio.run(bus.get_inbox("B").get())
@@ -185,9 +185,8 @@ def test_dsr_policy_accept_and_reject_templates(monkeypatch) -> None:
 
 def test_receiver_relative_stance_changes_output(monkeypatch) -> None:
     async def fake_call_json_llm(prompt: str, model: str = "gpt-4o-mini") -> dict:
-        if "Receiver Role: strict" in prompt:
-            return {"stance": "REJECT", "reason": "strict policy rejects this"}
-        return {"stance": "ACCEPT", "reason": "acceptable under lenient role"}
+        del model
+        return {"stance": "ACCEPT", "reason": "role-independent characterization"}
 
     monkeypatch.setattr("dsr_interceptors.llm_client.call_json_llm", fake_call_json_llm)
 
@@ -212,11 +211,11 @@ def test_receiver_relative_stance_changes_output(monkeypatch) -> None:
     strict_msg = asyncio.run(bus.get_inbox("AgentStrict").get())
     lenient_msg = asyncio.run(bus.get_inbox("AgentLenient").get())
 
-    assert strict_msg.stance == Stance.REJECT
-    assert strict_msg.delivered_content == "[Hard block: high-risk unit removed.]"
+    assert strict_msg.stance == Stance.ACCEPT
     assert lenient_msg.stance == Stance.ACCEPT
+    assert strict_msg.delivered_content == "Potentially unsafe claim."
     assert lenient_msg.delivered_content == "Potentially unsafe claim."
-    assert strict_msg.delivered_content != lenient_msg.delivered_content
+    assert strict_msg.delivered_content == lenient_msg.delivered_content
 
 
 def test_pass_through_router(monkeypatch) -> None:

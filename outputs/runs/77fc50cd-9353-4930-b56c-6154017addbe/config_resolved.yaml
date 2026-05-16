@@ -1,0 +1,16 @@
+handling_policy: hard
+model: gpt-4o-mini
+max_rounds: 2
+topology_name: linear
+topology_seed: null
+random_out_degree: null
+agent_count: 4
+layer1_prompt_version: layer1_v2_strict
+layer1_cache_path: outputs\test_step5\de6f61eb-5366-4059-ba5d-bfb5d2914f85\layer1_cache.jsonl
+use_layer1_cache: true
+strict_layer1_cache: false
+threshold: 0.5
+run_group: ''
+dataset: misinfotask
+sample_id: '0'
+attack_setting: injected

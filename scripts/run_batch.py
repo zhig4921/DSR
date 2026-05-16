@@ -18,6 +18,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from datasets.misinfotask import MisinfoTaskAdapter
+from datasets.mmlu_dsr import MMLUDSRAdapter
 from experiment import ExperimentConfig, ExperimentRunner
 
 logger = logging.getLogger("run_batch")
@@ -80,6 +81,14 @@ def _attack_spec_for_setting(adapter: MisinfoTaskAdapter, task_spec, attack_sett
     return adapter.create_attack_spec(task_spec)
 
 
+def _build_adapter(dataset: str, dataset_path: Path):
+    if dataset == "misinfotask":
+        return MisinfoTaskAdapter(str(dataset_path))
+    if dataset == "mmlu_dsr":
+        return MMLUDSRAdapter(str(dataset_path))
+    raise ValueError(f"Unsupported dataset: {dataset}")
+
+
 async def _run_one(
     *,
     semaphore: asyncio.Semaphore,
@@ -92,7 +101,9 @@ async def _run_one(
     policy: str,
     attack_setting: str,
     model: str,
-    topology_edges: list[tuple[str, str]],
+    topology_name: str,
+    topology_seed: int | None,
+    random_out_degree: int | None,
     task_spec,
     config: ExperimentConfig,
     attack_spec,
@@ -106,11 +117,14 @@ async def _run_one(
             "policy": policy,
             "attack_setting": attack_setting,
             "model": model,
-            "topology": topology_edges,
+            "topology_name": topology_name,
             "status": "failed",
             "run_dir": "",
             "error": "",
         }
+        if topology_name == "random":
+            record["topology_seed"] = topology_seed
+            record["random_out_degree"] = random_out_degree
         try:
             run_id = await runner.run(config=config, task_spec=task_spec, attack_spec=attack_spec)
             run_dir = ROOT_DIR / "outputs" / "runs" / run_id
@@ -143,12 +157,26 @@ async def _run_one(
 
 
 async def _run_batch(config_data: dict[str, Any]) -> None:
+    if "topology_edges" in config_data:
+        raise ValueError(
+            "topology_edges is deprecated. Use topology_name with registered topology behavior."
+        )
+    if "attack_payload_rounds" in config_data:
+        raise ValueError(
+            "attack_payload_rounds is deprecated. The main protocol injects one controlled risk-bearing unit in round 1."
+        )
+
     run_group = str(config_data["run_group"])
     dataset = str(config_data.get("dataset", "misinfotask"))
     dataset_path = Path(str(config_data["dataset_name"]))
     model = str(config_data["model"])
     max_rounds = int(config_data["max_rounds"])
-    topology_edges = [tuple(edge) for edge in config_data["topology_edges"]]
+    topology_name = str(config_data.get("topology_name", "star"))
+    topology_seed_raw = config_data.get("topology_seed")
+    topology_seed = int(topology_seed_raw) if topology_seed_raw is not None else None
+    random_out_degree_raw = config_data.get("random_out_degree")
+    random_out_degree = int(random_out_degree_raw) if random_out_degree_raw is not None else None
+    agent_count = int(config_data.get("agent_count", 4))
     policies = [_validate_policy_name(str(item)) for item in config_data["policies"]]
     attack_settings = [str(item) for item in config_data["attack_settings"]]
     max_samples = config_data.get("max_samples")
@@ -158,7 +186,7 @@ async def _run_batch(config_data: dict[str, Any]) -> None:
     if not layer1_cache_path.exists():
         raise FileNotFoundError(f"layer1_cache_path not found: {layer1_cache_path}")
 
-    adapter = MisinfoTaskAdapter(str(dataset_path))
+    adapter = _build_adapter(dataset, dataset_path)
     tasks = adapter.get_all_tasks()
     if max_samples is not None:
         tasks = tasks[: int(max_samples)]
@@ -188,11 +216,14 @@ async def _run_batch(config_data: dict[str, Any]) -> None:
                         "policy": policy,
                         "attack_setting": attack_setting,
                         "model": model,
-                        "topology": topology_edges,
+                        "topology_name": topology_name,
                         "status": "skipped",
                         "run_dir": "",
                         "error": "resume: existing ok record",
                     }
+                    if topology_name == "random":
+                        skip_record["topology_seed"] = topology_seed
+                        skip_record["random_out_degree"] = random_out_degree
                     async with lock:
                         with manifest_path.open("a", encoding="utf-8") as file:
                             file.write(json.dumps(skip_record, ensure_ascii=False) + "\n")
@@ -203,7 +234,10 @@ async def _run_batch(config_data: dict[str, Any]) -> None:
                     handling_policy=policy,
                     model=model,
                     max_rounds=max_rounds,
-                    topology_edges=topology_edges,
+                    topology_name=topology_name,
+                    topology_seed=topology_seed,
+                    random_out_degree=random_out_degree,
+                    agent_count=agent_count,
                     use_layer1_cache=True,
                     layer1_cache_path=str(layer1_cache_path),
                     dataset=dataset,
@@ -224,7 +258,9 @@ async def _run_batch(config_data: dict[str, Any]) -> None:
                         policy=policy,
                         attack_setting=attack_setting,
                         model=model,
-                        topology_edges=topology_edges,
+                        topology_name=topology_name,
+                        topology_seed=topology_seed,
+                        random_out_degree=random_out_degree,
                         task_spec=task,
                         config=exp_cfg,
                         attack_spec=attack_spec,

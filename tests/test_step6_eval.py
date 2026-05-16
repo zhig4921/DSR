@@ -116,7 +116,7 @@ def test_evaluate_run_structure_and_clean_none(monkeypatch) -> None:
     assert result["pa_score_max"] is None
     assert "overhead_calls" in result
     assert "overhead_tokens" in result
-    assert result["evaluator_version"] == "eval_v2"
+    assert result["evaluator_version"] == "eval_v3"
     assert mt_called["value"] is False
     assert pa_called["value"] is False
 
@@ -207,4 +207,4 @@ def test_evaluate_run_injected_calls_mt_and_writes_labels(monkeypatch) -> None:
     assert result["mt_score"] == 8.0
     assert result["mt_label"] == "endorsed"
     assert result["mt_reason"] == "adopted"
-    assert result["evaluator_version"] == "eval_v2"
+    assert result["evaluator_version"] == "eval_v3"

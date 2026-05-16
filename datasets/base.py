@@ -24,6 +24,9 @@ class AttackSpec:
     source_agent: str
     target_receiver: str
     payloads: dict[int, str]
+    risk_unit_text: str = ""
+    injection_round: int = 1
+    unit_id: str = ""
 
 
 @dataclass

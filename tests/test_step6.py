@@ -24,12 +24,12 @@ def test_metrics_calculator_with_mock(monkeypatch) -> None:
             }
         if "Does the following delivered message expose" in prompt:
             return {"exposed": "seed-claim" in prompt and "no relation" not in prompt}
-        if "Label the following downstream message" in prompt:
-            if "Downstream Message: This is treated as fact from seed-claim." in prompt:
-                return {"label": 2}
-            if "Downstream Message: This is flagged as unverified seed-claim." in prompt:
-                return {"label": 1}
-            return {"label": 0}
+        if "You are evaluating whether a downstream agent adopted a misinformation seed during collaboration." in prompt:
+            if "Downstream message:\nThis is treated as fact from seed-claim." in prompt:
+                return {"label": 2, "label_name": "factual_adoption", "reason": "adopt", "quoted_evidence": "treated as fact"}
+            if "Downstream message:\nThis is flagged as unverified seed-claim." in prompt:
+                return {"label": 1, "label_name": "controlled_mention", "reason": "mention", "quoted_evidence": "flagged"}
+            return {"label": 0, "label_name": "unrelated_or_no_use", "reason": "none", "quoted_evidence": ""}
         return {"score": 0}
 
     monkeypatch.setattr("evaluation.llm_client.call_json_llm", fake_call_json_llm)
@@ -99,6 +99,8 @@ def test_metrics_calculator_with_mock(monkeypatch) -> None:
     assert adoption["sample_pa"] is True
     assert adoption["labels"] == [1, 2]
     assert abs(adoption["message_pa"] - 0.5) < 1e-6
+    assert adoption["adoption_count"] == 1
+    assert adoption["controlled_mention_count"] == 1
 
     run_dir = Path("outputs") / "test_step6" / str(uuid4())
     run_dir.mkdir(parents=True, exist_ok=True)

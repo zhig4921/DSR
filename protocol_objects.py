@@ -59,6 +59,14 @@ class DSRPacket:
 class DSRSummary:
     message_id: str
     summary: str
+    source_agent: str = ""
+    receiver_agent: str = ""
+    stance: str = ""
+    authority_level: str = ""
+    relay_permission: str = ""
+    final_evidence_status: str = ""
+    context_form: str = ""
+    route_id: str = ""
 
 
 @dataclass

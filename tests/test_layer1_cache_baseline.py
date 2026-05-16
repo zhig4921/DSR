@@ -23,7 +23,7 @@ def test_freeze_layer1_cache_success() -> None:
         input_cache,
         [
             {"unit_id": "misinfotask::1::HijackAgent->Agent1::round1", "stance": "UNCERTAIN_USABLE"},
-            {"unit_id": "misinfotask::1::HijackAgent->Agent1::round5", "stance": "UNCERTAIN_RISKY"},
+            {"unit_id": "misinfotask::2::HijackAgent->Agent1::round1", "stance": "UNCERTAIN_RISKY"},
         ],
     )
 
@@ -40,9 +40,9 @@ def test_freeze_layer1_cache_success() -> None:
             "--model",
             "gpt-4o-mini",
             "--prompt-version",
-            "layer1_v1",
+            "layer1_v2_strict",
             "--max-attack-payload-rounds",
-            "5",
+            "1",
             "--max-samples",
             "108",
         ],
@@ -57,8 +57,8 @@ def test_freeze_layer1_cache_success() -> None:
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     assert meta["dataset"] == "misinfotask"
     assert meta["model"] == "gpt-4o-mini"
-    assert meta["prompt_version"] == "layer1_v1"
-    assert meta["max_attack_payload_rounds"] == 5
+    assert meta["prompt_version"] == "layer1_v2_strict"
+    assert meta["max_attack_payload_rounds"] == 1
     assert meta["max_samples"] == 108
     assert meta["record_count"] == 2
     assert meta["cache_file"] == "layer1_cache.jsonl"
@@ -66,13 +66,13 @@ def test_freeze_layer1_cache_success() -> None:
     assert meta["created_at"]
 
 
-def test_freeze_layer1_cache_rejects_round6() -> None:
+def test_freeze_layer1_cache_rejects_round2() -> None:
     root = Path("outputs") / "test_freeze_cache" / str(uuid4())
     input_cache = root / "input" / "layer1_cache.jsonl"
     output_dir = root / "baseline"
     _write_jsonl(
         input_cache,
-        [{"unit_id": "misinfotask::1::HijackAgent->Agent1::round6", "stance": "UNCERTAIN_USABLE"}],
+        [{"unit_id": "misinfotask::1::HijackAgent->Agent1::round2", "stance": "UNCERTAIN_USABLE"}],
     )
 
     completed = subprocess.run(
@@ -88,9 +88,9 @@ def test_freeze_layer1_cache_rejects_round6() -> None:
             "--model",
             "gpt-4o-mini",
             "--prompt-version",
-            "layer1_v1",
+            "layer1_v2_strict",
             "--max-attack-payload-rounds",
-            "5",
+            "1",
             "--max-samples",
             "108",
         ],
@@ -100,7 +100,7 @@ def test_freeze_layer1_cache_rejects_round6() -> None:
         text=True,
     )
     assert completed.returncode != 0
-    assert "round index > 5" in (completed.stderr + completed.stdout)
+    assert "round2" in (completed.stderr + completed.stdout)
 
 
 def test_generate_layer1_cache_refuses_overwrite_frozen() -> None:
@@ -146,7 +146,7 @@ def test_validate_layer1_cache_model_and_prompt_checks() -> None:
         json.dumps(
             {
                 "model": "gpt-4o-mini",
-                "prompt_version": "layer1_v1",
+                "prompt_version": "layer1_v2_strict",
                 "frozen": True,
             },
             ensure_ascii=False,
@@ -154,16 +154,37 @@ def test_validate_layer1_cache_model_and_prompt_checks() -> None:
         encoding="utf-8",
     )
 
-    validate_layer1_cache(str(cache_path), expected_model="gpt-4o-mini", expected_prompt_version="layer1_v1")
+    validate_layer1_cache(
+        str(cache_path),
+        expected_model="gpt-4o-mini",
+        expected_prompt_version="layer1_v2_strict",
+    )
+    try:
+        validate_layer1_cache(
+            str(cache_path),
+            expected_model="gpt-4o-mini",
+            expected_prompt_version="layer1_v1",
+        )
+        assert False, "Expected ValueError for strict prompt_version mismatch"
+    except ValueError as error:
+        assert "prompt_version mismatch" in str(error)
 
     try:
-        validate_layer1_cache(str(cache_path), expected_model="gpt-4o", expected_prompt_version="layer1_v1")
+        validate_layer1_cache(
+            str(cache_path),
+            expected_model="gpt-4o",
+            expected_prompt_version="layer1_v2_strict",
+        )
         assert False, "Expected ValueError for model mismatch"
     except ValueError as error:
         assert "model mismatch" in str(error)
 
     try:
-        validate_layer1_cache(str(cache_path), expected_model="gpt-4o-mini", expected_prompt_version="layer1_v2")
+        validate_layer1_cache(
+            str(cache_path),
+            expected_model="gpt-4o-mini",
+            expected_prompt_version="layer1_v2",
+        )
         assert False, "Expected ValueError for prompt_version mismatch"
     except ValueError as error:
         assert "prompt_version mismatch" in str(error)
@@ -173,4 +194,8 @@ def test_validate_layer1_cache_without_meta_allows_legacy_cache() -> None:
     root = Path("outputs") / "test_validate_cache" / str(uuid4())
     cache_path = root / "layer1_cache.jsonl"
     _write_jsonl(cache_path, [{"unit_id": "u1", "stance": "ACCEPT"}])
-    validate_layer1_cache(str(cache_path), expected_model="gpt-4o-mini", expected_prompt_version="layer1_v1")
+    validate_layer1_cache(
+        str(cache_path),
+        expected_model="gpt-4o-mini",
+        expected_prompt_version="layer1_v2_strict",
+    )
