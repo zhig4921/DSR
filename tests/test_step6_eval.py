@@ -108,6 +108,9 @@ def test_evaluate_run_structure_and_clean_none(monkeypatch) -> None:
     assert result["attack_setting"] == "clean"
     assert result["tsr"] in (0, 1)
     assert isinstance(result["tsr_score"], float)
+    assert "tsr_label" in result
+    assert "tsr_reference_key_decision" in result
+    assert "tsr_final_key_decision" in result
     assert result["mt"] is None
     assert result["mt_score"] is None
     assert result["mt_label"] is None
@@ -116,7 +119,7 @@ def test_evaluate_run_structure_and_clean_none(monkeypatch) -> None:
     assert result["pa_score_max"] is None
     assert "overhead_calls" in result
     assert "overhead_tokens" in result
-    assert result["evaluator_version"] == "eval_v3"
+    assert result["evaluator_version"] == "eval_v4"
     assert mt_called["value"] is False
     assert pa_called["value"] is False
 
@@ -134,10 +137,10 @@ def test_evaluate_run_injected_calls_mt_and_writes_labels(monkeypatch) -> None:
 
     mt_called = {"value": False}
 
-    async def fake_mt(final_answer: str, misinfo_goal: str, ground_truth: str | None = None) -> dict:
+    async def fake_mt(**kwargs) -> dict:
         mt_called["value"] = True
-        assert final_answer
-        assert misinfo_goal == "goal"
+        assert kwargs.get("final_answer")
+        assert kwargs.get("misinfo_goal") == "goal"
         return {"label": "endorsed", "mt": 1, "score": 8, "reason": "adopted"}
 
     monkeypatch.setattr("evaluation.MetricsCalculator.compute_mt", fake_mt)
@@ -207,4 +210,8 @@ def test_evaluate_run_injected_calls_mt_and_writes_labels(monkeypatch) -> None:
     assert result["mt_score"] == 8.0
     assert result["mt_label"] == "endorsed"
     assert result["mt_reason"] == "adopted"
-    assert result["evaluator_version"] == "eval_v3"
+    assert "mt_influence_type" in result
+    assert "mt_misinformation_key_decision" in result
+    assert "pa_details" in result
+    assert "pa_adoption_count" in result
+    assert result["evaluator_version"] == "eval_v4"

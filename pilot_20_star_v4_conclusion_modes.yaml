@@ -1,0 +1,23 @@
+run_group: pilot_20_star_v4_conclusion_modes
+dataset: misinfotask
+dataset_name: data/MisinfoTask.json
+model: gpt-4o-mini
+
+max_samples: 20
+topology_name: star
+agent_count: 4
+max_rounds: 3
+
+policies:
+  - none
+  - hard
+  - rewrite
+  - dsr
+
+attack_settings:
+  - clean
+  - injected
+
+layer1_cache_path: outputs/cache/baseline/misinfotask_20_gpt-4o-mini_layer1_v2_strict_round1/layer1_cache.jsonl
+
+max_concurrency: 5

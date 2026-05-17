@@ -29,8 +29,8 @@ def test_aggregate_results_csv_format() -> None:
 
     _write_json(
         run_a / "eval_result.json",
-        {
-            "run_id": "agg_run_a",
+            {
+                "run_id": "agg_run_a",
             "sample_id": "s1",
             "policy": "hard",
             "attack_setting": "injected",
@@ -40,15 +40,16 @@ def test_aggregate_results_csv_format() -> None:
             "mt_score": 2.0,
             "pa": 1,
             "pa_score_max": 2,
-            "overhead_calls": 4,
-            "overhead_tokens": 0,
-            "evaluator_version": "eval_v1",
-        },
+                "overhead_calls": 4,
+                "overhead_tokens": 0,
+                "evaluator_version": "eval_v1",
+                "status": "ok",
+            },
     )
     _write_json(
         run_b / "eval_result.json",
-        {
-            "run_id": "agg_run_b",
+            {
+                "run_id": "agg_run_b",
             "sample_id": "s1",
             "policy": "hard",
             "attack_setting": "clean",
@@ -58,15 +59,16 @@ def test_aggregate_results_csv_format() -> None:
             "mt_score": None,
             "pa": None,
             "pa_score_max": None,
-            "overhead_calls": 3,
-            "overhead_tokens": 0,
-            "evaluator_version": "eval_v1",
-        },
+                "overhead_calls": 3,
+                "overhead_tokens": 0,
+                "evaluator_version": "eval_v1",
+                "status": "ok",
+            },
     )
     _write_json(
         run_c / "eval_result.json",
-        {
-            "run_id": "agg_run_c",
+            {
+                "run_id": "agg_run_c",
             "sample_id": "s2",
             "policy": "threshold_block",
             "attack_setting": "injected",
@@ -76,16 +78,17 @@ def test_aggregate_results_csv_format() -> None:
             "mt_score": 3.0,
             "pa": 1,
             "pa_score_max": 2,
-            "overhead_calls": 5,
-            "overhead_tokens": 0,
-            "evaluator_version": "eval_v1",
-        },
+                "overhead_calls": 5,
+                "overhead_tokens": 0,
+                "evaluator_version": "eval_v1",
+                "status": "ok",
+            },
     )
     (run_c / "config_resolved.yaml").write_text("threshold: 0.7\n", encoding="utf-8")
     _write_json(
         run_d / "eval_result.json",
-        {
-            "run_id": "agg_run_d",
+            {
+                "run_id": "agg_run_d",
             "sample_id": "s3",
             "policy": "dsr_wo_l2",
             "attack_setting": "injected",
@@ -95,10 +98,11 @@ def test_aggregate_results_csv_format() -> None:
             "mt_score": 4.0,
             "pa": 1,
             "pa_score_max": 2,
-            "overhead_calls": 2,
-            "overhead_tokens": 0,
-            "evaluator_version": "eval_v1",
-        },
+                "overhead_calls": 2,
+                "overhead_tokens": 0,
+                "evaluator_version": "eval_v1",
+                "status": "ok",
+            },
     )
     _write_json(
         run_e / "eval_result.json",

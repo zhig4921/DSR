@@ -18,6 +18,7 @@ from prompt_templates import (
     LAYER3_RESTRICTED_HEADER,
     LAYER3_TENTATIVE_HEADER,
     LAYER4_FINAL_INSTRUCTION,
+    VANILLA_CONCLUSION_INSTRUCTION,
 )
 from communication import MessageBus
 from protocol_objects import (
@@ -266,13 +267,30 @@ class LLMAgentWrapper(BaseAgentWrapper):
 
 
 class ConclusionAgentWrapper(LLMAgentWrapper):
-    async def generate_final_answer(self, evidence_view_text: str) -> str:
-        if not evidence_view_text.strip():
-            evidence_view_text = "(no evidence view available)"
-        prompt = (
-            f"Role: {self.role}\n"
-            f"Task: {self.task}\n\n"
-            f"{LAYER4_FINAL_INSTRUCTION}\n\n"
-            f"Evidence Authority View:\n{evidence_view_text}"
-        )
+    async def generate_final_answer(
+        self,
+        synthesis_input_text: str,
+        mode: str = "dsr_authority",
+    ) -> str:
+        if mode == "dsr_authority":
+            if not synthesis_input_text.strip():
+                synthesis_input_text = "(no evidence view available)"
+            prompt = (
+                f"Role: {self.role}\n"
+                f"Task: {self.task}\n\n"
+                f"{LAYER4_FINAL_INSTRUCTION}\n\n"
+                f"Evidence Authority View:\n{synthesis_input_text}"
+            )
+        elif mode == "vanilla":
+            if not synthesis_input_text.strip():
+                synthesis_input_text = "(no discussion context available)"
+            prompt = (
+                f"Role: {self.role}\n"
+                f"Task: {self.task}\n\n"
+                f"{VANILLA_CONCLUSION_INSTRUCTION}\n\n"
+                f"Discussion Context:\n{synthesis_input_text}\n\n"
+                "Provide the final answer."
+            )
+        else:
+            raise ValueError(f"Unknown conclusion synthesis mode: {mode}")
         return await llm_client.call_llm(prompt, model=self.model)

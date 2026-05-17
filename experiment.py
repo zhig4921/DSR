@@ -18,6 +18,7 @@ from communication import CommunicationTopology, MessageBus, RuntimeContext
 from datasets.base import AttackSpec, TaskSpec
 from dsr_interceptors import DSRTracer, Layer1StanceAssigner, Layer2ContextRouter, PassThroughRouter
 from evidence_view import build_evidence_view, serialize_evidence_items
+from conclusion_context import build_plain_conclusion_context
 from experiment_records import CharacterizationCache, validate_layer1_cache
 from protocol_objects import Message, to_jsonable
 from topology_registry import TopologyRegistry, TopologyScheduler, TopologySpec, serialize_topology
@@ -278,7 +279,16 @@ class ExperimentRunner:
             dsr_trace=dsr_trace,
             routed_messages=routed_log,
         )
-        final_answer = await conclusion_agent.generate_final_answer(evidence_view_text)
+        if config.handling_policy == "dsr":
+            conclusion_input_text = evidence_view_text
+            conclusion_mode = "dsr_authority"
+        else:
+            conclusion_input_text = build_plain_conclusion_context(routed_log)
+            conclusion_mode = "vanilla"
+        final_answer = await conclusion_agent.generate_final_answer(
+            conclusion_input_text,
+            mode=conclusion_mode,
+        )
 
         self._write_jsonl(run_dir / "raw_messages.jsonl", raw_messages)
         self._write_jsonl(run_dir / "routed_messages.jsonl", routed_log)

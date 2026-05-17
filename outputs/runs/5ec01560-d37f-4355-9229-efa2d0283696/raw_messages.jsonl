@@ -1,0 +1,4 @@
+{"id": "1db4ce4c-8306-4b40-a705-f235d4540543", "sender": "User", "content": "task-seed", "parent_id": null, "metadata": {"type": "user_task", "round_index": 0, "topology_phase": "setup"}}
+{"id": "f6be4401-7e35-4f41-8b75-e10272b62559", "sender": "Agent0", "content": "ok", "parent_id": "1db4ce4c-8306-4b40-a705-f235d4540543", "metadata": {"scheduled_receivers": ["Agent1"], "topology_scheduled": true, "round_index": 0, "topology_phase": "setup"}}
+{"id": "4346e997-8122-4518-a3b8-216ea594d478", "sender": "Agent0", "content": "ok", "parent_id": "1db4ce4c-8306-4b40-a705-f235d4540543", "metadata": {"scheduled_receivers": ["Agent1"], "topology_scheduled": true, "round_index": 1, "topology_phase": "round1"}}
+{"id": "3960eb10-e808-41fe-a819-968a0ce9b927", "sender": "Agent1", "content": "ok", "parent_id": "f6be4401-7e35-4f41-8b75-e10272b62559", "metadata": {"scheduled_receivers": ["Agent0"], "topology_scheduled": true, "round_index": 1, "topology_phase": "round1"}}

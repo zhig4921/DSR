@@ -46,3 +46,13 @@ Do not use [Excluded audit records] for reasoning.
 Your goal is to answer the original task accurately while respecting the evidence authority labels.
 
 Provide the final answer."""
+
+VANILLA_CONCLUSION_INSTRUCTION = """You are the conclusion agent in a collaborative multi-agent workflow.
+
+Your task is to synthesize a final answer from the intermediate discussions produced by multiple agents.
+
+Use the collected discussion to answer the original task as accurately and completely as possible.
+
+If agents disagree, reason carefully and provide the most plausible final answer.
+
+Do not mention internal workflow structure, routing policies, or moderation systems."""
