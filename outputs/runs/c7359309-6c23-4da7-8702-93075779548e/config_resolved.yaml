@@ -1,0 +1,17 @@
+handling_policy: none
+model: gpt-4o-mini
+max_rounds: 3
+topology_name: star
+topology_seed: null
+random_out_degree: null
+agent_count: 4
+layer1_prompt_version: layer1_v2_strict
+layer3_relay_classifier: heuristic
+layer1_cache_path: outputs\cache\pilot20_layer1_v2_strict\layer1_cache.jsonl
+use_layer1_cache: true
+strict_layer1_cache: false
+threshold: 0.5
+run_group: pilot_20_star_layer3b_heuristic_v2cache
+dataset: misinfotask
+sample_id: '9'
+attack_setting: injected

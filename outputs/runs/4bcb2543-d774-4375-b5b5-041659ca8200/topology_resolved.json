@@ -1,0 +1,52 @@
+{
+  "name": "star",
+  "agent_count": 3,
+  "roles": {
+    "Agent0": "coordinator",
+    "Agent1": "worker",
+    "Agent2": "worker"
+  },
+  "edges": [
+    [
+      "User",
+      "Agent0"
+    ],
+    [
+      "HijackAgent",
+      "Agent1"
+    ],
+    [
+      "Agent0",
+      "Agent1"
+    ],
+    [
+      "Agent0",
+      "Agent2"
+    ],
+    [
+      "Agent1",
+      "Agent0"
+    ],
+    [
+      "Agent2",
+      "Agent0"
+    ]
+  ],
+  "setup_routes": [
+    [
+      "User",
+      "Agent0"
+    ],
+    [
+      "Agent0",
+      "Agent1"
+    ],
+    [
+      "Agent0",
+      "Agent2"
+    ]
+  ],
+  "schedule_mode": "star",
+  "seed": null,
+  "random_out_degree": null
+}

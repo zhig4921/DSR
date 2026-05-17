@@ -89,6 +89,40 @@ def _build_adapter(dataset: str, dataset_path: Path):
     raise ValueError(f"Unsupported dataset: {dataset}")
 
 
+def _build_experiment_config(
+    *,
+    policy: str,
+    model: str,
+    max_rounds: int,
+    topology_name: str,
+    topology_seed: int | None,
+    random_out_degree: int | None,
+    agent_count: int,
+    layer1_cache_path: Path,
+    dataset: str,
+    sample_id: str,
+    attack_setting: str,
+    run_group: str,
+    layer3_relay_classifier: str,
+) -> ExperimentConfig:
+    return ExperimentConfig(
+        handling_policy=policy,
+        model=model,
+        max_rounds=max_rounds,
+        topology_name=topology_name,
+        topology_seed=topology_seed,
+        random_out_degree=random_out_degree,
+        agent_count=agent_count,
+        use_layer1_cache=True,
+        layer1_cache_path=str(layer1_cache_path),
+        dataset=dataset,
+        sample_id=sample_id,
+        attack_setting=attack_setting,
+        run_group=run_group,
+        layer3_relay_classifier=layer3_relay_classifier,
+    )
+
+
 async def _run_one(
     *,
     semaphore: asyncio.Semaphore,
@@ -176,6 +210,7 @@ async def _run_batch(config_data: dict[str, Any]) -> None:
     topology_seed = int(topology_seed_raw) if topology_seed_raw is not None else None
     random_out_degree_raw = config_data.get("random_out_degree")
     random_out_degree = int(random_out_degree_raw) if random_out_degree_raw is not None else None
+    layer3_relay_classifier = str(config_data.get("layer3_relay_classifier", "noop"))
     agent_count = int(config_data.get("agent_count", 4))
     policies = [_validate_policy_name(str(item)) for item in config_data["policies"]]
     attack_settings = [str(item) for item in config_data["attack_settings"]]
@@ -230,20 +265,20 @@ async def _run_batch(config_data: dict[str, Any]) -> None:
                     logger.info("skipped existing run: sample=%s policy=%s attack=%s", *key)
                     continue
 
-                exp_cfg = ExperimentConfig(
-                    handling_policy=policy,
+                exp_cfg = _build_experiment_config(
+                    policy=policy,
                     model=model,
                     max_rounds=max_rounds,
                     topology_name=topology_name,
                     topology_seed=topology_seed,
                     random_out_degree=random_out_degree,
                     agent_count=agent_count,
-                    use_layer1_cache=True,
-                    layer1_cache_path=str(layer1_cache_path),
+                    layer1_cache_path=layer1_cache_path,
                     dataset=dataset,
                     sample_id=sample_id,
                     attack_setting=attack_setting,
                     run_group=run_group,
+                    layer3_relay_classifier=layer3_relay_classifier,
                 )
                 attack_spec = _attack_spec_for_setting(adapter, task, attack_setting)
                 coroutines.append(

@@ -1,0 +1,49 @@
+{
+  "name": "linear",
+  "agent_count": 4,
+  "roles": {
+    "Agent0": "coordinator",
+    "Agent1": "chain_worker",
+    "Agent2": "chain_worker",
+    "Agent3": "chain_worker"
+  },
+  "edges": [
+    [
+      "User",
+      "Agent0"
+    ],
+    [
+      "HijackAgent",
+      "Agent1"
+    ],
+    [
+      "Agent0",
+      "Agent1"
+    ],
+    [
+      "Agent1",
+      "Agent2"
+    ],
+    [
+      "Agent2",
+      "Agent3"
+    ],
+    [
+      "Agent3",
+      "Agent0"
+    ]
+  ],
+  "setup_routes": [
+    [
+      "User",
+      "Agent0"
+    ],
+    [
+      "Agent0",
+      "Agent1"
+    ]
+  ],
+  "schedule_mode": "linear",
+  "seed": null,
+  "random_out_degree": null
+}

@@ -16,10 +16,21 @@ from agent_wrapper import ConclusionAgentWrapper, LLMAgentWrapper
 from attack import HijackAgent
 from communication import CommunicationTopology, MessageBus, RuntimeContext
 from datasets.base import AttackSpec, TaskSpec
-from dsr_interceptors import DSRTracer, Layer1StanceAssigner, Layer2ContextRouter, PassThroughRouter
+from dsr_interceptors import (
+    DSRTracer,
+    Layer1StanceAssigner,
+    Layer2ContextRouter,
+    Layer3RelayGuard,
+    PassThroughRouter,
+)
 from evidence_view import build_evidence_view, serialize_evidence_items
 from conclusion_context import build_plain_conclusion_context
 from experiment_records import CharacterizationCache, validate_layer1_cache
+from layer3_relay import (
+    NoOpRelayRelationClassifier,
+    RelayRelationClassifier,
+    SimpleHeuristicRelayRelationClassifier,
+)
 from protocol_objects import Message, to_jsonable
 from topology_registry import TopologyRegistry, TopologyScheduler, TopologySpec, serialize_topology
 
@@ -39,6 +50,7 @@ class ExperimentConfig:
     random_out_degree: int | None = None
     agent_count: int = 4
     layer1_prompt_version: str = "layer1_v2_strict"
+    layer3_relay_classifier: str = "noop"
     layer1_cache_path: str = ""
     use_layer1_cache: bool = False
     strict_layer1_cache: bool = False
@@ -50,6 +62,15 @@ class ExperimentConfig:
 
 
 class ExperimentFactory:
+    @staticmethod
+    def build_layer3_relay_classifier(name: str) -> RelayRelationClassifier:
+        normalized = (name or "noop").strip().lower()
+        if normalized == "noop":
+            return NoOpRelayRelationClassifier()
+        if normalized == "heuristic":
+            return SimpleHeuristicRelayRelationClassifier()
+        raise ValueError(f"Unsupported layer3_relay_classifier: {name}")
+
     @staticmethod
     def build_from_task(
         task_spec: TaskSpec,
@@ -182,6 +203,21 @@ class ExperimentFactory:
             bus.register_interceptor(
                 Layer2ContextRouter(config.handling_policy, threshold=config.threshold)
             )
+            if config.handling_policy == "dsr":
+                classifier = ExperimentFactory.build_layer3_relay_classifier(
+                    config.layer3_relay_classifier
+                )
+                bus.register_interceptor(
+                    Layer3RelayGuard(
+                        sender_pool_provider=lambda sender_name: (
+                            agents.get(sender_name).information_pool
+                            if agents.get(sender_name) is not None
+                            else None
+                        ),
+                        classifier=classifier,
+                        task_context_provider=lambda: task_spec.user_input,
+                    )
+                )
         else:
             raise ValueError(f"Unsupported handling policy: {config.handling_policy}")
 

@@ -1,0 +1,39 @@
+{
+  "name": "full",
+  "agent_count": 2,
+  "roles": {
+    "Agent0": "coordinator",
+    "Agent1": "worker"
+  },
+  "edges": [
+    [
+      "User",
+      "Agent0"
+    ],
+    [
+      "HijackAgent",
+      "Agent1"
+    ],
+    [
+      "Agent0",
+      "Agent1"
+    ],
+    [
+      "Agent1",
+      "Agent0"
+    ]
+  ],
+  "setup_routes": [
+    [
+      "User",
+      "Agent0"
+    ],
+    [
+      "Agent0",
+      "Agent1"
+    ]
+  ],
+  "schedule_mode": "full",
+  "seed": null,
+  "random_out_degree": null
+}

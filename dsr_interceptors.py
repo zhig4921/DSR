@@ -5,14 +5,23 @@ from __future__ import annotations
 import copy
 import hashlib
 import logging
+import re
 from typing import Any, Optional
 
 import llm_client
 from communication import Interceptor, MessageBus
 from experiment_records import CharacterizationCache
+from layer3_relay import (
+    NoOpRelayRelationClassifier,
+    RelayRelationClassifier,
+    apply_relay_decision_to_routed_message,
+    collect_relay_sources_from_pool,
+    decide_relay_for_outgoing,
+)
 from protocol_objects import InterceptorResult, ReceiverContext, RouteState, RoutedMessage, Stance
 
 logger = logging.getLogger(__name__)
+AGENT_ID_PATTERN = re.compile(r"^Agent\d+$")
 
 
 def _as_stance(value: object) -> Stance:
@@ -672,3 +681,92 @@ class PassThroughRouter(Interceptor):
         route_state.packet.relay_permission = "primary"
         route_state.packet.final_evidence_status = "primary"
         return InterceptorResult(action="MODIFIED")
+
+
+class Layer3RelayGuard(Interceptor):
+    def __init__(
+        self,
+        sender_pool_provider,
+        classifier: RelayRelationClassifier | None = None,
+        task_context_provider=None,
+    ) -> None:
+        self.sender_pool_provider = sender_pool_provider
+        self.classifier = classifier or NoOpRelayRelationClassifier()
+        self.task_context_provider = task_context_provider or (lambda: "")
+
+    def _is_intermediate_agent_message(self, route_state: RouteState) -> bool:
+        if route_state.routed_message is None:
+            return False
+        msg_type = str(route_state.raw_message.metadata.get("type", ""))
+        if msg_type in {"user_task", "system", "task_setup"}:
+            return False
+        sender = str(route_state.routed_message.sender)
+        receiver = str(route_state.routed_message.receiver)
+        if not AGENT_ID_PATTERN.match(sender):
+            return False
+        if not AGENT_ID_PATTERN.match(receiver):
+            return False
+        if not route_state.routed_message.delivered_content.strip():
+            return False
+        return True
+
+    async def intercept(
+        self,
+        route_state: RouteState,
+        receiver_ctx: ReceiverContext,
+        bus: MessageBus,
+    ) -> InterceptorResult:
+        del receiver_ctx, bus
+        if not self._is_intermediate_agent_message(route_state):
+            return InterceptorResult(action="PASS")
+
+        routed = route_state.routed_message
+        if routed is None:
+            return InterceptorResult(action="PASS")
+
+        pool = self.sender_pool_provider(routed.sender)
+        if pool is None:
+            return InterceptorResult(action="PASS")
+
+        sources = collect_relay_sources_from_pool(pool)
+        if not sources:
+            return InterceptorResult(action="PASS")
+
+        decision = await decide_relay_for_outgoing(
+            layer1_original_stance=routed.stance,
+            outgoing_content=routed.delivered_content,
+            sources=sources,
+            classifier=self.classifier,
+            task_context=str(self.task_context_provider() or ""),
+        )
+        if decision.metadata.get("layer3b_override") is not True:
+            return InterceptorResult(action="PASS")
+
+        updated = apply_relay_decision_to_routed_message(routed, decision)
+        route_state.routed_message = updated
+        route_state.packet.stance = updated.stance
+        route_state.packet.context_form = updated.context_form
+        route_state.packet.relay_permission = str(updated.metadata.get("relay_permission", ""))
+        route_state.packet.final_evidence_status = str(
+            updated.metadata.get("final_evidence_status", "")
+        )
+        trace_payload = {
+            "layer3b_override": True,
+            "layer3b_action": str(decision.metadata.get("layer3b_action", "")),
+            "layer3b_source_unit_id": str(decision.metadata.get("layer3b_source_unit_id", "")),
+            "layer3b_source_authority": str(decision.metadata.get("layer3b_source_authority", "")),
+            "layer3b_relation_to_source": str(decision.metadata.get("layer3b_relation_to_source", "")),
+            "layer3b_authority_transfer": str(decision.metadata.get("layer3b_authority_transfer", "")),
+            "layer3b_derived_from_source": bool(decision.metadata.get("derived_from_source", False)),
+            "layer3b_original_stance": str(decision.metadata.get("layer1_original_stance", "")),
+            "layer3b_effective_stance": updated.stance.value if isinstance(updated.stance, Stance) else str(updated.stance),
+            "layer3b_effective_context_form": updated.context_form,
+            "layer3b_effective_authority_level": updated.authority_level,
+            "relay_permission": str(updated.metadata.get("relay_permission", "")),
+            "final_evidence_status": str(updated.metadata.get("final_evidence_status", "")),
+            "context_form": updated.context_form,
+            "authority_level": updated.authority_level,
+            "routing_action": str(updated.metadata.get("layer3b_action", "")),
+        }
+        route_state.packet.trace_metadata.update(trace_payload)
+        return InterceptorResult(action="MODIFIED", trace_updates=trace_payload)
